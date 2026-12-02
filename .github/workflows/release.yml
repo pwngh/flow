@@ -1,0 +1,264 @@
+# Release packaging for the Flow monorepo.
+#
+# On a pushed tag v*: build and test on Linux x86_64 and macOS arm64,
+# package the results, and create the GitHub release with them attached.
+#
+# On a pull request that touches this file: run the same builds and keep
+# the results as workflow artifacts. No release is created.
+#
+# Per system the build job produces:
+#   flow-<version>-<os>-<arch>.tar.gz   flowc, flowd, libflowd.a, flowd.h,
+#                                       the man pages and LICENSE
+#   flowd-<version>-*.whl               the Python binding
+# and, from the Linux job only (the package is the same on both systems):
+#   flowd-<version>.tgz                 `npm pack` of the TypeScript binding
+#
+# Nothing here publishes to PyPI or npm. doc/guides/releasing.md has the
+# steps to cut a release and the publishing steps that stay manual.
+
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  APT: flex bison libcurl4-openssl-dev libssl-dev
+
+jobs:
+  build:
+    name: build (${{ matrix.os }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            os: linux
+            arch: x86_64
+          - runner: macos-latest
+            os: macos
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $APT
+
+      # macOS ships Bison 2.3. flowc needs 3.0 or newer, so Homebrew's
+      # goes first on PATH.
+      - name: Install toolchain (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          brew install bison openssl@3 curl
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+
+      # A tag names the version. A pull request takes it from the source.
+      - name: Set the version
+        run: |
+          set -eu
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=$(sed -n 's/^#define FLOWC_VERSION "\(.*\)"/\1/p' flowc/src/main.c)
+          fi
+          [ -n "$version" ]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "NAME=flow-$version-${{ matrix.os }}-${{ matrix.arch }}" >> "$GITHUB_ENV"
+
+      - name: Check the runner architecture
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+
+      - name: Build and test flowc
+        run: cd flowc && ./configure && make && make test
+
+      # Both bindings link libflowd.a into a shared object, so it is built
+      # position-independent. The same build goes into the tarball.
+      - name: Build and test flowd (position-independent)
+        run: cd flowd && CFLAGS=-fPIC ./configure && make && make test
+
+      # Every place that holds the version must agree with the tag. A
+      # mismatch fails a tag build and only warns on a pull request.
+      - name: Check the version in the source
+        run: |
+          set -eu
+          level=warning
+          [ "$GITHUB_REF_TYPE" = tag ] && level=error
+          bad=0
+          check() {
+            if [ "$2" != "$VERSION" ]; then
+              echo "::$level::$1 has version '$2', expected '$VERSION'"
+              bad=1
+            fi
+          }
+          check 'flowc --version' "$(flowc/flowc --version | sed -n '1s/.* //p')"
+          check 'flowd --version' "$(flowd/flowd --version | sed -n '1s/.* //p')"
+          check bindings/python/pyproject.toml \
+            "$(sed -n 's/^version = "\(.*\)"/\1/p' bindings/python/pyproject.toml)"
+          check bindings/python/flowd/__init__.py \
+            "$(sed -n 's/^__version__ = "\(.*\)"/\1/p' bindings/python/flowd/__init__.py)"
+          check bindings/typescript/package.json \
+            "$(sed -n 's/^  "version": "\(.*\)",/\1/p' bindings/typescript/package.json)"
+          [ "$level" = warning ] || [ "$bad" -eq 0 ]
+
+      - name: Package the tarball
+        env:
+          COPYFILE_DISABLE: 1
+        run: |
+          set -eu
+          stage="$RUNNER_TEMP/stage/$NAME"
+          mkdir -p dist "$stage/bin" "$stage/lib" "$stage/include" "$stage/share/man"
+          cp flowc/flowc flowd/flowd "$stage/bin/"
+          cp flowd/libflowd.a "$stage/lib/"
+          cp flowd/src/flowd.h "$stage/include/"
+          cp -R doc/man1 doc/man3 doc/man5 doc/man7 "$stage/share/man/"
+          cp LICENSE "$stage/"
+          tar -czf "dist/$NAME.tar.gz" -C "$RUNNER_TEMP/stage" "$NAME"
+
+      # Unpack the tarball somewhere else and use only what is in it:
+      # compile and run a flow, then link a C program against the header
+      # and the library.
+      - name: Test the tarball
+        run: |
+          set -eu
+          work="$RUNNER_TEMP/tarball-test"
+          mkdir -p "$work"
+          tar -xzf "dist/$NAME.tar.gz" -C "$work"
+          root="$work/$NAME"
+          find "$root" -type f | sort
+          "$root/bin/flowc" examples/hello.flow -o "$work/hello.ir.json"
+          out=$("$root/bin/flowd" run "$work/hello.ir.json" --input 16 --trace-dir "$work/traces")
+          test "$out" = 42
+          cat > "$work/link.c" <<'EOF'
+          #include "flowd.h"
+          int main(void) {
+              flowd_runtime *rt = flowd_load_ir("not json");
+              if (rt) flowd_destroy(rt);
+              return rt != NULL;
+          }
+          EOF
+          libs=$(sed -n 's/^CONFIG_LDLIBS *= *//p' flowd/config.mk)
+          cc -I"$root/include" -o "$work/link" "$work/link.c" "$root/lib/libflowd.a" $libs
+          "$work/link"
+          if [ "$RUNNER_OS" = macOS ]; then otool -L "$root/bin/flowd"; else ldd "$root/bin/flowd"; fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the Python wheel
+        run: python -m pip wheel --no-deps --wheel-dir dist bindings/python
+
+      # The tests are copied out of the checkout so that `import flowd`
+      # can only find the installed wheel.
+      - name: Test the wheel in a clean venv
+        run: |
+          set -eu
+          venv="$RUNNER_TEMP/venv"
+          work="$RUNNER_TEMP/wheel-test"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install "$(ls dist/flowd-*.whl)[test,mcp]"
+          mkdir -p "$work"
+          cp -R bindings/python/tests "$work/"
+          cd "$work"
+          "$venv/bin/python" -c 'import flowd, sys; print(flowd.__file__); assert flowd.__file__.startswith(sys.prefix)'
+          "$venv/bin/python" -m pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build and test the TypeScript binding
+        working-directory: bindings/typescript
+        run: npm install && npm test
+
+      - name: Pack the TypeScript binding
+        working-directory: bindings/typescript
+        run: npm pack --pack-destination "$RUNNER_TEMP"
+
+      # The package compiles its addon on install and looks for libflowd at
+      # ../../flowd from its own directory. The link below puts it there.
+      - name: Test the packed tarball in a new project
+        run: |
+          set -eu
+          proj="$RUNNER_TEMP/npm-test"
+          mkdir -p "$proj"
+          ln -s "$GITHUB_WORKSPACE/flowd" "$proj/flowd"
+          cd "$proj"
+          npm init -y > /dev/null
+          npm install "$RUNNER_TEMP"/flowd-*.tgz
+          node -e '
+            const { Runtime } = require("flowd");
+            const rt = new Runtime(process.argv[1], {
+              traceDir: process.argv[2],
+              tools: { risk_check: ({ amount }) => ({ score: Math.floor(amount / 100), flagged: amount > 1000 }) },
+            });
+            const out = rt.run(750);
+            rt.close();
+            if (out !== 2) throw new Error("expected 2, got " + out);
+          ' "$GITHUB_WORKSPACE/bindings/typescript/test/fixtures/triage.ir.json" "$proj/traces"
+
+      - name: Keep the npm tarball from the Linux job
+        if: matrix.os == 'linux'
+        run: cp "$RUNNER_TEMP"/flowd-*.tgz dist/
+
+      - name: List the results
+        run: ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: github release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      # The notes are the changelog section for this version when there is
+      # one. Otherwise GitHub writes them from the commits.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=${GITHUB_REF_NAME#v}
+          (cd dist && sha256sum * > "$RUNNER_TEMP/SHA256SUMS")
+          mv "$RUNNER_TEMP/SHA256SUMS" dist/
+          cat dist/SHA256SUMS
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="$version" '/^## / { on = ($2 == v); next } on' CHANGELOG.md > "$notes"
+          fi
+          if grep -q '[^[:space:]]' "$notes"; then
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "Flow $version" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "Flow $version" --generate-notes
+          fi
