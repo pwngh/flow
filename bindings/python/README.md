@@ -247,6 +247,60 @@ Details worth knowing:
 - **`--ir PATH` without a host** serves recorded runs only: `flow_trace` and
   `flow_replay`, no flow tools.
 
+## Use MCP servers as a flow's tools
+
+`flowd.contrib.mcp_tools` is the other direction: the tools a flow declares
+are served *by* MCP servers. Flow becomes the typed, recorded layer over tools
+it does not own. Map each Flow tool to a server and the tool's name there, and
+pass the host you get back to `Runtime`:
+
+```python
+from flowd import Runtime
+from flowd.contrib.mcp_tools import mcp_tools
+
+host = mcp_tools("onboarding.ir.json", {
+    "fetch_credit":     (bureau, "lookup_credit"),
+    "notify_applicant": (mailer, "send_email"),
+}, local=Underwriter())               # serves assess_risk in Python
+
+with host, Runtime(host, trace_dir="traces") as rt:
+    decision = rt.run({"id": "cust_42", "email": "alice@example.com", "amount": 15000})
+```
+
+`bureau` and `mailer` are anything `mcp.Client` accepts: a URL, a
+`StdioServerParameters`, a transport, or a server object in the same process.
+Each remote result is checked against the Flow tool's declared output type and
+written to the trace like any other step. Replay restores it from that record,
+so a remote `mutation` is never called a second time.
+
+The bindings are checked when the host is built, before any flow runs:
+
+- **Every Flow tool is served.** Each one is bound to a remote tool or is a
+  method on `local`. A binding for a tool the flow does not declare is refused.
+- **The remote tool exists and fits.** It must be in the server's listing, and
+  every argument it requires must be a parameter of the Flow tool. Arguments
+  are passed by parameter name.
+- **A `deterministic` tool needs a read-only remote.** If the remote tool does
+  not say `readOnlyHint: true`, the binding is refused. Declare the Flow tool
+  `effect mutation`, or bind it with
+  `Remote(server, "tool", assume_read_only=True)` when you know it only reads.
+
+Details worth knowing:
+
+- **Errors.** A remote result with `isError` raises `McpToolError` inside the
+  tool, so the run fails and the trace records the message on that step. A
+  protocol error or a timeout does the same.
+- **Results.** The remote tool's structured content is the value. A server
+  wraps a scalar or a list as `{"result": value}`; that is unwrapped when the
+  Flow type is not a record. A text-only result is the text itself for a
+  `string` tool, and is read as JSON for any other type.
+- **One background thread.** Flow tool callbacks are synchronous and the MCP
+  client is async, so the host runs one event loop on its own thread. Bindings
+  to the same server share one connection. Close the host, or use it as a
+  context manager, to disconnect and stop the thread.
+- **`timeout`** is how long to wait for each reply from a server (default 60
+  seconds).
+
 ## Install & test
 
 ```sh
@@ -259,6 +313,12 @@ Needs Python 3.10+, a C compiler, and `libflowd.a`. libcrypto + libcurl must be
 linkable (macOS defaults to Homebrew `openssl@3` / `curl`; override with
 `FLOWD_OPENSSL_LIBDIR` / `FLOWD_CURL_LIBDIR`). This is cffi API/static mode, so
 `cffi 1.16+` is both a build and a runtime dependency.
+
+A checkout holds one built extension. `pip install -e .` writes
+`flowd/_flowd.abi3.so` and `python -m flowd._cffi_build` writes an
+interpreter-tagged `flowd/_flowd.*.so`, which Python would import first. Each
+build removes the other's file, and the test suite refuses to start if it
+finds more than one.
 
 ## Notes & caveats
 
@@ -291,6 +351,7 @@ flowd/
   serve.py               idempotent, Pending, Store/MemoryStore/FileStore (production helpers)
   contrib/anthropic.py   anthropic_provider (serve model() tools via Claude)
   contrib/mcp.py         mcp_server, flow_tools (serve flows to MCP clients)
+  contrib/mcp_tools.py   mcp_tools, Remote (a flow's tools served by MCP servers)
 examples/                onboarding.py — a runnable host
   serving/               request/response, worker, webhook — runnable references
 tests/                   pytest suite + compiled fixture IRs

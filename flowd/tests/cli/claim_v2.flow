@@ -1,0 +1,32 @@
+# claim_v2.flow — claim.flow with new tier thresholds.
+#
+# Every tool step gets the same input as in claim.flow, so a run
+# recorded with claim.ir.json restores cleanly against this IR. Only
+# the tiers computed after the last step differ (500 and 50 instead of
+# 1000 and 100), so some recorded runs now return another tier.
+# `flowd eval` must report exactly those. claim_v2.ir.json is this file
+# compiled with flowc; regenerate it with:
+#
+#   flowc tests/cli/claim_v2.flow -o tests/cli/claim_v2.ir.json
+
+type Claim  = { id: string, amount: int }
+type Policy = { limit: int, active: bool }
+type Risk   = { score: int, flagged: bool }
+
+tool lookup_policy(id: string) -> Policy
+  effect deterministic
+
+tool risk_check(amount: int) -> Risk
+  effect model("risk-v1")
+
+tool record_decision(id: string, score: int) -> bool
+  effect mutation
+
+flow adjudicate(Claim) -> int {
+  policy = lookup_policy(it.id)
+  risk   = risk_check(it.amount)
+  saved  = record_decision(it.id, risk.score)
+  if it.amount > 500 then 3
+  else if it.amount > 50 then 2
+  else 1
+}

@@ -23,8 +23,8 @@ re-invoking a mutation) and reports what changed, and ``flow_resume`` hands a
 decision to a suspended run. Every id and token a client sends is matched
 against the runtime's own format before it is used to build a path.
 
-Needs the ``mcp`` SDK, 2.x (``pip install "flowd[mcp]"``). ``flow_tools`` and
-``flow_effects`` are pure and need only the IR.
+Needs the ``mcp`` SDK, 2.1 or newer (``pip install "flowd[mcp]"``).
+``flow_tools`` and ``flow_effects`` are pure and need only the IR.
 """
 
 from __future__ import annotations

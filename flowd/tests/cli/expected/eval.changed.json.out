@@ -1,0 +1,45 @@
+{
+	"runs_replayed":	3,
+	"runs_changed":	2,
+	"runs_output_changed":	2,
+	"runs_failed":	0,
+	"runs_skipped":	2,
+	"steps_changed":	[{
+			"flow":	"adjudicate",
+			"node":	"n4",
+			"kind":	"output",
+			"runs":	2
+		}],
+	"runs":	[{
+			"original":	"tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa1",
+			"flow":	"adjudicate",
+			"replay":	"tests/cli/work/eval-v2/exec_1970_01_01_aaaaa1/adjudicate/exec_1970_01_01_abcdef",
+			"result":	"changed",
+			"output_changed":	true,
+			"steps_changed":	["n4"]
+		}, {
+			"original":	"tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa2",
+			"flow":	"adjudicate",
+			"replay":	"tests/cli/work/eval-v2/exec_1970_01_01_aaaaa2/adjudicate/exec_1970_01_01_abcdef",
+			"result":	"changed",
+			"output_changed":	true,
+			"steps_changed":	["n4"]
+		}, {
+			"original":	"tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa3",
+			"flow":	"adjudicate",
+			"replay":	"tests/cli/work/eval-v2/exec_1970_01_01_aaaaa3/adjudicate/exec_1970_01_01_abcdef",
+			"result":	"same",
+			"output_changed":	false,
+			"steps_changed":	[]
+		}, {
+			"original":	"tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa4",
+			"flow":	"adjudicate",
+			"result":	"skipped",
+			"reason":	"status is 'suspended', not 'complete'"
+		}, {
+			"original":	"tests/cli/work/many/other/exec_1970_01_01_aaaaa5",
+			"flow":	"other",
+			"result":	"skipped",
+			"reason":	"flow 'other' is not in this IR"
+		}]
+}

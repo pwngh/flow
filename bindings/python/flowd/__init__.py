@@ -487,7 +487,10 @@ class Runtime:
         or ``replay`` wrote, or ``None`` if that call wrote no trace.
 
         The record is ``<trace_dir>/<flow>/<execution_id>``. A suspended or
-        failed run reports its record too; a resume reports the new one.
+        failed run reports its record too; a resume reports the new one. A
+        call this binding refuses before it reaches the runtime, such as
+        ``replay`` without ``flow`` on a runtime with several flows, leaves
+        the value unchanged.
         """
         self._check_open()
         out = _lib.flowd_last_execution_id(self._rt)
