@@ -1,0 +1,103 @@
+name: Flow release gate
+description: >-
+  Replays recorded agent sessions on the pull request's candidate model or
+  system prompt, on recorded tool results only, and posts the check
+  flow/release-gate on the pull request's head commit with a GitHub App's
+  token. Use it only from the workflow in workflow.yml beside this file.
+inputs:
+  head-sha:
+    description: The pull request's head commit (40 hex). Read as data only.
+    required: true
+  sessions:
+    description: The folder of recorded session files, in the default branch's checkout.
+    required: true
+  caps:
+    description: The caps file (model_calls, max_tokens, input_tokens), in the default branch's checkout.
+    required: true
+  app-client-id:
+    description: The release gate GitHub App's client id.
+    required: true
+  app-private-key:
+    description: The release gate GitHub App's private key.
+    required: true
+  flow-key:
+    description: The base64 Flow install key that sealed the session files.
+    required: true
+  anthropic-api-key:
+    description: The model API key used for the replays.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Mint the app's installation token (checks write, contents read)
+      id: app
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-checks: write
+        permission-contents: read
+        permission-pull-requests: read
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+
+    - name: Install the model SDK
+      shell: bash
+      run: python -I -m pip install --quiet "anthropic==2.16.0"
+
+    - name: Read the candidate at the head commit, as data
+      id: candidate
+      shell: bash
+      env:
+        GH_APP_TOKEN: ${{ steps.app.outputs.token }}
+        PYTHONPATH: ${{ github.action_path }}/../../bindings/python
+        HEAD_SHA: ${{ inputs.head-sha }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        python -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from flowd.check.github import main; sys.exit(main(sys.argv[2:]))' \
+          "$PYTHONPATH" read-candidate --repo "$REPO" --sha "$HEAD_SHA" --out "$RUNNER_TEMP/candidate" > "$RUNNER_TEMP/candidate.json"
+
+    - name: Replay and decide
+      id: check
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}/../../bindings/python
+        FLOW_HOME: ${{ runner.temp }}/flow-home
+        FLOW_KEY: ${{ inputs.flow-key }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        SESSIONS: ${{ inputs.sessions }}
+        CAPS: ${{ inputs.caps }}
+      run: |
+        set -euo pipefail
+        umask 077
+        mkdir -p "$FLOW_HOME"
+        printf '%s' "$FLOW_KEY" | base64 -d > "$FLOW_HOME/key"
+        if python -I -c 'import json,sys; sys.exit(0 if "model" in json.load(open(sys.argv[1])) else 1)' "$RUNNER_TEMP/candidate.json"; then
+          set -- --model "$(python -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"])' "$RUNNER_TEMP/candidate.json")"
+        else
+          set -- --system-prompt "$RUNNER_TEMP/candidate/candidate-system-prompt.txt"
+        fi
+        # flow check exits 1 for failed or inconclusive; the report says which.
+        python -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from flowd.cli import main; sys.exit(main(sys.argv[2:]))' \
+          "$PYTHONPATH" check "$SESSIONS" "$@" --caps "$CAPS" --sha "$HEAD_SHA" \
+          --json "$RUNNER_TEMP/report.json" --markdown "$RUNNER_TEMP/report.md" > /dev/null || true
+        rm -f "$FLOW_HOME/key"
+
+    - name: Post flow/release-gate on the head commit
+      if: always()
+      shell: bash
+      env:
+        GH_APP_TOKEN: ${{ steps.app.outputs.token }}
+        PYTHONPATH: ${{ github.action_path }}/../../bindings/python
+        HEAD_SHA: ${{ inputs.head-sha }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        python -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from flowd.check.github import main; sys.exit(main(sys.argv[2:]))' \
+          "$PYTHONPATH" post-check --repo "$REPO" --sha "$HEAD_SHA" \
+          --report "$RUNNER_TEMP/report.json" --markdown "$RUNNER_TEMP/report.md"
