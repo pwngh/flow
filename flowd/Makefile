@@ -13,9 +13,9 @@
 #   libflowd.a   The runtime as a library. Hosts link this directly
 #                from C, or via the Python and TypeScript bindings.
 #   flowd        The CLI binary. Links statically against libflowd.a.
-#                Surface: --version, --help, plus replay/diff
-#                subcommands and the test-only --load-ir, all wired
-#                through libflowd's public API.
+#                Surface: --version, --help, plus the run, trace,
+#                replay and diff subcommands and the test-only
+#                --load-ir, all wired through libflowd's public API.
 #
 # To build from a clean checkout:
 #
@@ -136,7 +136,7 @@ src/adapters/anthropic.o: src/adapters/anthropic.c src/adapters/anthropic.h src/
 src/flowd.o: src/flowd.c src/flowd.h src/exec.h src/gateway.h src/ir_load.h src/util.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/flowd.c
 
-src/main.o: src/main.c src/flowd.h src/ir_load.h src/trace.h src/util.h
+src/main.o: src/main.c src/flowd.h src/ir_load.h src/value.h src/trace.h src/util.h src/stub_host.h src/cjson/cJSON.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/main.c
 
 # cJSON is third-party. Built with the relaxed GEN_CFLAGS so its
@@ -236,7 +236,7 @@ sanitize:
 clean:
 	rm -f flowd libflowd.a $(LIB_OBJS) $(CLI_OBJS) $(TEST_OBJS) $(TEST_BINS)
 	rm -f src/adapters/*.o
-	rm -rf tests/corpus tests/diff/work
+	rm -rf tests/corpus tests/diff/work tests/cli/work
 
 distclean: clean
 	rm -f config.mk

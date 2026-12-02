@@ -286,5 +286,34 @@ if [ -x "$DIFF_DRIVER" ] && [ -x "$FLOWC" ]; then
     rm -f "$diff_out"
 fi
 
+# ---------------------------------------------------------------------
+# CLI harness — records a run of a committed IR, then checks the
+# subcommands that read recorded runs against goldens under
+# tests/cli/expected/, including their failure cases.
+# ---------------------------------------------------------------------
+
+CLI_DRIVER=tests/cli/run_cli.sh
+if [ -x "$CLI_DRIVER" ] && [ -x ./flowd ]; then
+    cli_out=$(mktemp 2>/dev/null) || exit 2
+    "$CLI_DRIVER" > "$cli_out" 2>&1
+    cli_rc=$?
+    cli_fails=0
+    while IFS= read -r line; do
+        case "$line" in
+            cli/*' ok')     PASS=$((PASS + 1)); echo "$line" ;;
+            cli/*' FAIL'*)  FAIL=$((FAIL + 1)); cli_fails=$((cli_fails + 1))
+                            echo "$line" ;;
+            'cli PASS '*)   : ;;  # consumed by counters above
+            *) [ -n "$line" ] && echo "$line" ;;
+        esac
+    done < "$cli_out"
+    # A nonzero driver with no FAIL line means it died before reporting.
+    if [ "$cli_rc" != "0" ] && [ "$cli_fails" = "0" ]; then
+        FAIL=$((FAIL + 1))
+        printf 'cli/  FAIL  harness driver returned %s\n' "$cli_rc"
+    fi
+    rm -f "$cli_out"
+fi
+
 printf '\nPASS %d  FAIL %d\n' "$PASS" "$FAIL"
 [ "$FAIL" = "0" ]

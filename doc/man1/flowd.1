@@ -13,6 +13,8 @@ flowd \- the Flow runtime CLI
 .B flowd
 executes flows
 .RB ( run ),
+prints a recorded run
+.RB ( trace ),
 strict-compares two recorded traces
 .RB ( replay ),
 and diffs traces
@@ -71,6 +73,61 @@ Root under which the
 .I <flow>/<execution_id>/
 trace directory is written.  Defaults to
 .IR ./traces .
+.SS trace
+Print a readable view of one recorded run.
+.PP
+.RS
+.nf
+flowd trace <trace_dir> [--json]
+.fi
+.RE
+.PP
+.I trace_dir
+is one execution directory,
+.IR <trace-dir>/<flow>/<execution_id>/ .
+The view starts with the flow name, execution id, status, elapsed
+time, and the token and cost totals of the run.  Each step follows
+in execution order: its node id, kind, effect level, the tool, model
+or subflow it called, and its elapsed time, then its recorded inputs
+and output.  A model step also shows its token counts and cost.  A
+step written by a replay shows whether it was restored or run again.
+A failed step shows its error.
+.PP
+.RS
+.nf
+flow       triage
+execution  exec_2026_12_02_6ff72a
+status     complete
+elapsed    0 ms
+tokens     0 in, 0 out
+cost       0.0000 cents
+steps      3
+
+n0  input  pure  0 ms
+    output  750
+
+n1  model_call  model  model risk-v1 (flowd-stub)  0 ms
+    inputs  {"amount":750}
+    output  {"flagged":false,"score":0}
+    tokens  0 in, 0 out, 0.0000 cents
+
+n2  output  pure  0 ms
+    output  2
+.fi
+.RE
+.PP
+Values stored by hash are read from
+.I values/
+and printed like inline ones.  In the text view a value longer than
+200 bytes is cut and followed by its full size.
+The same trace always prints the same bytes.
+.TP
+.B --json
+Print one JSON object instead: the manifest under
+.B manifest
+and the node records, in execution order, under
+.BR nodes .
+Values are printed whole, in the form they were recorded.
 .SS replay
 Compare a recorded trace against its replay, asserting that the
 fields it checks match.
@@ -157,6 +214,8 @@ this is for the fixture suite and is not a stable interface.
 Success.  For
 .BR run ,
 the flow completed (or suspended) and its trace was written; for
+.BR trace ,
+the run was printed; for
 .BR replay ,
 the compared fields show no divergences; for
 .BR diff ,
@@ -172,7 +231,12 @@ the IR failed to load or the flow errored during execution; for
 the traces diverge.
 .TP
 .B 2
-Missing arguments, or a trace directory could not be read.
+Missing arguments, or a trace directory could not be read.  For
+.BR trace ,
+this includes a directory with no
+.I manifest.json
+and a manifest that lists a node record missing from
+.IR nodes/ .
 .SH FILES
 .TP
 .I traces/<flow_name>/<execution_id>/
