@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { Runtime, openTrace } = require("../dist/index.js");
+const { Runtime, openTrace, diffTraces } = require("../dist/index.js");
 
 const FIX = path.join(__dirname, "fixtures");
 const ir = (n) => path.join(FIX, `${n}.ir.json`);
@@ -68,4 +68,30 @@ test("an argument shaped like a value reference reads back unchanged", () => {
   const call = t.nodes.find((n) => n.nodeKind === "tool_call");
   assert.deepEqual(call.invocations[0].inputs, { ref: { hash: "sha256:not-a-stored-value" } });
   assert.deepEqual(t.input, { hash: "sha256:not-a-stored-value" });
+});
+
+const snapshot = (dir) => {
+  const out = {};
+  const walk = (d) => {
+    for (const name of fs.readdirSync(d).sort()) {
+      const p = path.join(d, name);
+      if (fs.statSync(p).isDirectory()) walk(p);
+      else out[path.relative(dir, p)] = fs.readFileSync(p).toString("base64");
+    }
+  };
+  walk(dir);
+  return out;
+};
+
+test("opening, replaying and diffing a trace changes nothing in it", () => {
+  delete process.env.FLOWD_AUDIT_LOG;
+  const run = runScore(tmp());
+  const before = snapshot(run);
+  openTrace(run);
+  const root = tmp();
+  const ro = Runtime.open(ir("score"), { traceDir: root });
+  ro.replay(run, root, {});
+  ro.close();
+  diffTraces(run, execDir(root));
+  assert.deepEqual(snapshot(run), before);
 });

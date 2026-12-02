@@ -32,7 +32,6 @@ traces/<flow_name>/<execution_id>/
   suspensions/          \(em only in a run that suspended
     <id>.json           \(em what a resume needs
     <id>.resumed        \(em present once the suspension was resumed
-  audit.log             \(em append-only access records
 .fi
 .RE
 .SH MANIFEST
@@ -284,9 +283,23 @@ when known.  These fields are what
 .B "flowd replay"
 uses to re-invoke model nodes against a new model.
 .SH AUDIT LOG
-.I audit.log
-is an append-only, JSON-Lines record of trace access.  One JSON
-object per line, with the fields:
+Reading a trace never changes it.
+.BR "flowd trace" ,
+.BR rerun ,
+.BR replay ,
+.BR diff ,
+.B eval
+and the reader API leave every byte of the trace directory as it was.
+.PP
+An audit of reads is off by default.  When
+.B FLOWD_AUDIT_LOG
+names a file, each trace open and each value read appends one
+JSON line to that file, with a single append-mode write.  The file
+must be a regular file outside every trace directory; a path
+inside one, a symbolic link and a file with more than one link are
+not written.  The path is checked when it is opened, not guarded
+against another process changing it at the same moment.
+Each line has the fields:
 .BR timestamp ,
 .BR event
 (for example

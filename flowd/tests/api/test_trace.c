@@ -8,9 +8,10 @@
  *      byte-identical trace directories (with SOURCE_DATE_EPOCH=0
  *      and FLOWD_EXECUTION_ID_SUFFIX pinned).
  *   3. trace_reader_open succeeds on a sealed trace, returns the
- *      expected manifest fields, and appends to audit.log.
+ *      expected manifest fields, and writes nothing into the trace.
  *   4. flowd_run_named picks the right flow from a multi-flow IR.
- *   5. trace_audit_append writes a JSON-Lines record.
+ *   5. With FLOWD_AUDIT_LOG set, a value read appends a JSON-Lines
+ *      record to that file.
  *
  * Each case assertion prints `ok` or `not ok` and the program exits
  * non-zero if any assertion fails.
@@ -199,7 +200,7 @@ test_byte_determinism(void)
 }
 
 
-/* ---- Case 3: trace_reader + audit log ---- */
+/* ---- Case 3: trace_reader, no audit log by default ---- */
 
 static void
 test_reader_and_audit(void)
@@ -247,19 +248,11 @@ test_reader_and_audit(void)
     trace_reader_close(r);
     diag_destroy(diag);
 
-    /* Audit log: opening the reader should have appended a
-     * `trace_read` entry. */
+    /* Reads never write: no audit.log appears in the trace. */
     char alog[256];
     snprintf(alog, sizeof alog, "%s/audit.log", dir);
-    char *contents = slurp(alog);
-    if (contents && strstr(contents, "\"event\":\"trace_read\"") &&
-                    strstr(contents, "\"caller\":\"test-suite\"")) {
-        ok("audit/trace-read-recorded");
-    } else {
-        fail("audit/trace-read-recorded",
-             contents ? contents : "audit.log not found");
-    }
-    free(contents);
+    if (access(alog, F_OK) != 0) ok("audit/no-log-in-trace");
+    else fail("audit/no-log-in-trace", "audit.log written into the trace");
 }
 
 
@@ -407,15 +400,18 @@ test_failed_run_status(void)
 static void
 test_value_read_audit(void)
 {
-    /* Open a trace and request a value by hash via the new
-     * trace_reader_value API. Even with a missing hash, the audit
-     * log should grow a `value_read` entry. */
+    /* With FLOWD_AUDIT_LOG set, open a trace and request a value by
+     * hash. Even with a missing hash, the audit log outside the trace
+     * should grow a `value_read` entry. */
+    const char *alog = "/tmp/flowd-test-audit.jsonl";
+    unlink(alog);
+    setenv("FLOWD_AUDIT_LOG", alog, 1);
     DiagStream *diag = diag_create();
     diag_record_only(diag);
     const char *dir = "/tmp/flowd-test-traceA/twice/exec_1970_01_01_abcdef";
     trace_reader_t *r = trace_reader_open(dir, "vr-test", diag);
     if (!r) { fail("value_read/open", "reader open failed");
-              diag_destroy(diag); return; }
+              diag_destroy(diag); unsetenv("FLOWD_AUDIT_LOG"); return; }
 
     /* Fetch a hash that definitely isn't in the store (value was
      * inlined; nothing should be under values/). The fetch returns
@@ -428,10 +424,21 @@ test_value_read_audit(void)
 
     trace_reader_close(r);
     diag_destroy(diag);
+    unsetenv("FLOWD_AUDIT_LOG");
 
-    char alog[256];
-    snprintf(alog, sizeof alog, "%s/audit.log", dir);
     char *contents = slurp(alog);
+    unlink(alog);
+    /* One open and one value read: exactly two lines, in order. */
+    const char *nl1 = contents ? strchr(contents, '\n') : NULL;
+    const char *nl2 = nl1 ? strchr(nl1 + 1, '\n') : NULL;
+    const char *tr = contents ? strstr(contents, "\"event\":\"trace_read\"") : NULL;
+    if (nl2 && nl2[1] == '\0' && tr && tr < nl1 &&
+        strstr(nl1, "\"event\":\"value_read\"") != NULL) {
+        ok("value_read/one-line-per-read");
+    } else {
+        fail("value_read/one-line-per-read",
+             contents ? contents : "audit log absent");
+    }
     if (contents && strstr(contents, "\"event\":\"value_read\"") &&
                     strstr(contents, "\"caller\":\"vr-test\"")) {
         ok("value_read/audit-entry-written");

@@ -456,6 +456,12 @@ Base URL for the built-in Anthropic adapter.  Defaults to
 .IR https://api.anthropic.com .
 The test suite points it at a local mock server.
 .TP
+.B FLOWD_AUDIT_LOG
+When set, every trace this command reads is recorded as one JSON
+line appended to this file.  Unset, reading a trace writes nothing.
+The file must be outside every trace directory; see
+.BR flow-trace (5).
+.TP
 .B SOURCE_DATE_EPOCH
 Decimal Unix timestamp.  When set, the trace writer uses this
 value for every timestamp it emits and for the date prefix on

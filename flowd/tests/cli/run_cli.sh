@@ -138,7 +138,7 @@ expect_err trace_not_a_trace  2 'no manifest'            ./flowd trace "$WORK/or
 
 # A trace whose manifest lists a node that is not on disk.
 cp -R "$RUN" "$WORK/broken"
-rm -f "$WORK/broken/nodes/n2.json" "$WORK/broken/audit.log"
+rm -f "$WORK/broken/nodes/n2.json"
 expect_err trace_missing_node 2 'cannot read nodes/n2.json' ./flowd trace "$WORK/broken"
 
 # ---------------------------------------------------------------------

@@ -14,7 +14,8 @@
 - `flowd run <ir.json>` executes a flow against stub tools and writes a trace (`--flow`, `--input`, `--trace-dir`, default `./traces`).
 - `libflowd.a` runs a flow with host tools: `flowd_load_ir`, `flowd_register_tool`, then `flowd_run`; `flowd.h` and `libflowd(3)` document the C API.
 - Each run writes `<trace-dir>/<flow>/<execution_id>/` with a manifest, one record per node and content-addressed values; `flow-trace(5)` is the layout.
-- A trace is byte-identical for the same IR, input and tool results when `SOURCE_DATE_EPOCH` and `FLOWD_EXECUTION_ID_SUFFIX` are set to the same values (`audit.log` excepted).
+- A trace is byte-identical for the same IR, input and tool results when `SOURCE_DATE_EPOCH` and `FLOWD_EXECUTION_ID_SUFFIX` are set to the same values.
+- Reading a trace never changes it; `FLOWD_AUDIT_LOG` names a file outside every trace where each read appends one JSON line.
 - `flowd_replay` re-executes a recorded run into a new trace; with a model id it invokes only the model calls again, on the recorded inputs. A `mutation` is never invoked again.
 - `flowd diff <a> <b>` reports the per-node differences between two traces as JSON; `flowd replay <a> <b>` strictly compares two existing traces, without running the flow, and exits 1 on any difference.
 - `flowd trace <trace_dir>` prints one recorded run step by step; `--json` prints its manifest and node records.
