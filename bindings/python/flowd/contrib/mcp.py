@@ -20,8 +20,10 @@ Each call is an ordinary Flow run, so it writes a trace. Three more tools let
 the client read that record back: ``flow_trace`` returns the recorded inputs
 and output of every step, ``flow_replay`` re-executes a recorded run (never
 re-invoking a mutation) and reports what changed, and ``flow_resume`` hands a
-decision to a suspended run. Every id and token a client sends is matched
-against the runtime's own format before it is used to build a path.
+decision to a suspended run. An execution id a client sends is matched against
+the runtime's own format before it is used to build a path. A suspension token
+is the runtime's own opaque id: the runtime checks it and resolves it under its
+trace root, so the server passes it through and never builds a path from it.
 
 Needs the ``mcp`` SDK, 2.1 or newer (``pip install "flowd[mcp]"``).
 ``flow_tools`` and ``flow_effects`` are pure and need only the IR.
@@ -52,11 +54,6 @@ _REPLAYS = "_replays"  # replay records live beside the flows' own, under the tr
 _EXEC_ID = re.compile(r"\Aexec_[0-9A-Za-z_]{1,64}\Z")
 
 _EXEC_ID_SCHEMA = {"type": "string", "pattern": r"^exec_[0-9A-Za-z_]{1,64}$"}
-
-# The runtime's suspension token is the path of a file under the trace root.
-# The client is given ``<flow>/<execution id>/<suspension id>`` instead, and
-# the path is rebuilt from the trace root when the token comes back.
-_TOKEN = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]*)/(exec_[0-9A-Za-z_]{1,64})/([0-9A-Za-z_]{1,64})\Z")
 
 _READ_LEVELS = ("pure", "deterministic", "model")
 
@@ -266,29 +263,6 @@ class _Service:
                 return candidate
         raise ValueError(f"no recorded run {execution_id}")
 
-    # suspension tokens ------------------------------------------------------
-
-    def _public_token(self, token: str) -> str:
-        """Turn the runtime's token (a path) into the client's."""
-        path = Path(token)
-        flow, execution_id = path.parent.parent.parent.name, path.parent.parent.name
-        public = f"{flow}/{execution_id}/{path.stem}"
-        if path.parent.name != "suspensions" or path.suffix != ".json" or not _TOKEN.match(public):
-            raise FlowdError("the runtime returned a suspension token in an unknown layout")
-        return public
-
-    def _runtime_token(self, token: Any) -> str:
-        """Check a client's token and rebuild the path the runtime expects.
-        Nothing from the client is used as a path until it has matched."""
-        match = _TOKEN.match(token) if isinstance(token, str) else None
-        if not match or match[1] not in self.flows:
-            raise ValueError("token is not a suspension token from this server")
-        flow, execution_id, suspension = match.groups()
-        path = self.root / flow / execution_id / "suspensions" / f"{suspension}.json"
-        if not path.is_file():
-            raise ValueError("no suspended run for this token")
-        return str(path)
-
     # calls ------------------------------------------------------------------
 
     def call(self, name: str, args: dict) -> dict:
@@ -307,7 +281,7 @@ class _Service:
         runtime names the record of its most recent call only."""
         execution_id = self.rt.last_execution_id
         if isinstance(result, Suspension):
-            out: dict[str, Any] = {"status": "suspended", "token": self._public_token(result.token)}
+            out: dict[str, Any] = {"status": "suspended", "token": result.token}
         else:
             out = {"status": "complete", "output": result}
         if execution_id is not None:
@@ -328,9 +302,12 @@ class _Service:
             return self._settle(self.rt.run(value, flow=tool["flow"]))
 
     def resume(self, token: Any, decision: Any) -> dict:
-        path = self._runtime_token(token)
+        # The token is the runtime's own id. The runtime checks its shape,
+        # resolves it under the trace root and refuses a second use.
+        if not isinstance(token, str):
+            raise ValueError("token is not a suspension token")
         with self._lock:
-            return self._settle(self.rt.resume(path, decision))
+            return self._settle(self.rt.resume(token, decision))
 
     def trace(self, execution_id: Any, flow: Optional[str]) -> dict:
         t = open_trace(self._trace_dir(execution_id, flow))

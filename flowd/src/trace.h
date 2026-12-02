@@ -117,6 +117,13 @@ int trace_writer_set_redactor(trace_writer_t   *w,
                               flowd_redactor_fn redactor,
                               void             *user_ctx);
 
+/* The directory of one execution under a trace root,
+ * "<trace_root>/<flow>/<execution_id>", with the flow name made
+ * path-safe the same way trace_writer_open does. Heap-allocated; the
+ * caller frees. Does not check that the directory exists. */
+char *trace_execution_dir(const char *trace_root, const char *flow_name,
+                          const char *execution_id);
+
 /* The full trace directory path (e.g. "traces/onboard/exec_..."). */
 const char *trace_writer_dir(const trace_writer_t *w);
 

@@ -104,9 +104,14 @@ function check(label, got, want) {
   };
   d._free(d.ccall('flow_run_hosted', 'number', ['string', 'string', 'string'], [g.ir, '"approve?"', '/g']));
   const tok = d.ccall('flow_suspension_token', 'string', [], []);
-  check('flow suspends with a token', /suspensions\//.test(tok), true);
+  // The token is an opaque id (flow/execution/suspension), not a path.
+  check('flow suspends with a token', /^gate\/exec_\w+\/\w+$/.test(tok), true);
   check('resume injects the human decision',
         resume(g.ir, tok, '{"approver":"ops","ok":true}', '/g').out, '{"approver":"ops","ok":true}');
+  check('a token resumes once (R159)',
+        /R159/.test(resume(g.ir, tok, '{"approver":"ops","ok":true}', '/g').err || ''), true);
+  check('a made-up token opens nothing (R155)',
+        /R155/.test(resume(g.ir, '/g/gate/x/suspensions/y.json', '{"approver":"ops","ok":true}', '/g').err || ''), true);
   // wrong-typed decision is rejected — re-suspend a fresh run (the token above was consumed).
   d._free(d.ccall('flow_run_hosted', 'number', ['string', 'string', 'string'], [g.ir, '"approve?"', '/g2']));
   const tok2 = d.ccall('flow_suspension_token', 'string', [], []);
@@ -122,7 +127,7 @@ function check(label, got, want) {
   d._free(d.ccall('flow_run_hosted', 'number', ['string', 'string', 'string'], [g2.ir, '"go"', '/g3']));
   resume(g2.ir, d.ccall('flow_suspension_token', 'string', [], []), '{"approver":"a","ok":true}', '/g3');
   check('a re-suspending resume surfaces the next token (chain extends)',
-        /suspensions\//.test(d.ccall('flow_suspension_token', 'string', [], [])), true);
+        /^gate2\/exec_\w+_resumed\/\w+$/.test(d.ccall('flow_suspension_token', 'string', [], [])), true);
   globalThis.flowdServeTool = undefined;
 
   process.exit(fails ? 1 : 0);

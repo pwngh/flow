@@ -32,6 +32,8 @@ int flowd_set_budget(flowd_runtime *rt,
                      double cost_cents_limit,
                      uint64_t elapsed_ms_limit);
 
+int flowd_set_trace_dir(flowd_runtime *rt, const char *trace_dir);
+
 int flowd_cancel(flowd_runtime *rt);
 
 char *flowd_run(flowd_runtime *rt, const char *input_json,
@@ -160,6 +162,19 @@ and the run returns NULL.  Token and cost figures come from
 metrics-reporting provider adapters, and cached model calls are
 counted as well.  Usage resets at the start of each run.
 .TP
+.B flowd_set_trace_dir
+Set the handle's trace directory: where
+.B flowd_resume
+looks a suspension token up and writes the resumed trace.  It is
+the directory the suspended run was given as
+.IR trace_dir .
+A run with a
+.I trace_dir
+sets it too, so a token can be resumed on the handle that produced
+it with no further call.  A fresh handle (another process, a later
+request) has none until this is called.  NULL or an empty string
+clears it.  Returns 0, or 150 on a NULL runtime.
+.TP
 .B flowd_cancel
 Request cooperative cancellation of the in-progress run.  The
 executor checks at each binding boundary and, if set, aborts: the
@@ -176,7 +191,9 @@ The flag clears at the start of every run.
 Run a flow.  Returns the flow's output JSON on completion (caller
 frees), or NULL on suspension or error.  Inspect
 .I *suspension_token
-to distinguish suspension (non-NULL) from error (NULL).
+to distinguish suspension (non-NULL) from error (NULL).  The token
+is an opaque id, not a path; see
+.BR flow-suspension (7).
 .TP
 .B flowd_run_named
 Run a specific named flow from a multi-flow IR.  Behaves like
@@ -242,6 +259,20 @@ The original suspended trace is unchanged.  See
 and
 .BR flow-trace (5)
 for the contract.
+.PP
+.RS
+.I token
+is the opaque id a suspended run returned.  The runtime checks its
+shape and looks it up under the handle's trace directory (see
+.BR flowd_set_trace_dir );
+it never opens a path the caller supplies.  A token resumes once: a
+resume that completes or suspends again spends it, and a later
+resume fails with
+.BR R159 .
+So does a resume that fails after a step past the gate started.  A
+resume that fails before that, such as on a decision of the wrong
+type, leaves the token usable.
+.RE
 .PP
 .RS
 .I decision_json
@@ -357,13 +388,14 @@ for cancellation (see
 .B R161
 for a budget overrun (see
 .BR flowd_set_budget ),
-and
 .B R157
 for a replay or resume that cannot proceed because a node's
 re-derived input no longer matches the recorded input,
-and
 .B R158
-for a replay of a record that is still suspended.
+for a replay of a record that is still suspended,
+and
+.B R159
+for a resume with a suspension token that has already been used.
 .B R155
 is the runtime's generic catch-all for runtime-error conditions
 that have no dedicated code of their own.  Thus
@@ -378,5 +410,8 @@ returns
 .B R155
 when
 .I decision_json
-does not conform to the suspended tool's declared output type \(em
-both reported under the same catch-all code.
+does not conform to the suspended tool's declared output type, or
+when
+.I token
+is not a suspension token under the handle's trace directory \(em
+all reported under the same catch-all code.

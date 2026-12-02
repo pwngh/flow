@@ -237,9 +237,25 @@ def test_suspended_run_resumes_with_a_decision(tmp_path):
     assert len(list((tmp_path / "gate").glob("exec_*"))) == 2
 
 
+def test_a_token_resumes_once(tmp_path):
+    decision = {"approver": "compliance@example.com", "ok": True}
+
+    async def body(c):
+        first = await c.call_tool("gate", {"input": "approve transfer?"})
+        args = {"token": first.structured_content["token"], "decision": decision}
+        return await c.call_tool("flow_resume", args), await c.call_tool("flow_resume", args)
+
+    with Runtime(gate_host(), trace_dir=str(tmp_path)) as rt:
+        second, third = session(rt, body)
+    assert second.is_error is False and second.structured_content["status"] == "complete"
+    assert third.is_error is True and "already been used" in third.content[0].text
+    assert len(list((tmp_path / "gate").glob("exec_*"))) == 2
+
+
 def test_the_client_never_sees_or_supplies_a_path_as_a_token(tmp_path):
-    """The runtime's token is a file path. The client gets flow/execution/id,
-    and anything else it sends back is refused before it is used as a path."""
+    """The token is the runtime's own id, flow/execution/id. Anything else a
+    client sends back is refused by the runtime, which opens no path it is
+    given."""
     outside = tmp_path / "outside.json"
 
     async def body(c):

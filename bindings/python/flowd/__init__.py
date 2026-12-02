@@ -161,7 +161,12 @@ def _find_ir(impl):
 
 
 class Suspension:
-    """A suspended execution: carries the token and resumes via its Runtime."""
+    """A suspended execution: carries the token and resumes via its Runtime.
+
+    ``token`` is an opaque id, not a path. Store it and hand it back as it
+    is. A Runtime on the same IR and ``trace_dir`` can resume it, in this
+    process or another, once.
+    """
 
     def __init__(self, token, runtime):
         self.token = token
@@ -202,6 +207,9 @@ class Runtime:
         self._rt = _lib.flowd_load_ir(raw.encode("utf-8"))
         if self._rt == _ffi.NULL:
             raise self._last_error("flowd_load_ir failed")
+        # The runtime resolves suspension tokens under this directory, so a
+        # fresh Runtime can resume a run another process suspended.
+        _lib.flowd_set_trace_dir(self._rt, str(trace_dir).encode("utf-8"))
         try:
             if impl is not None:
                 self._register_all()
@@ -446,7 +454,15 @@ class Runtime:
         return self._finish(out, susp)
 
     def resume(self, token, decision):
-        """Resume a suspended flow. Writes a new trace; original is untouched."""
+        """Resume a suspended flow. Writes a new trace; original is untouched.
+
+        The runtime looks ``token`` up under this Runtime's ``trace_dir`` and
+        never opens it as a path. A token resumes once: when the resume
+        completes or suspends again, a second resume raises ``FlowdError``
+        with code ``R159``. So does one after a resume that failed once a step
+        past the gate had started. A resume that fails before that (a decision
+        of the wrong type) leaves the token usable.
+        """
         self._check_open()
         susp = _ffi.new("char **")
         out = _lib.flowd_resume(

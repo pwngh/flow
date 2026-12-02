@@ -111,6 +111,12 @@ struct flowd_runtime {
      * opened on this handle. Heap-owned. NULL when that call wrote no
      * trace. Read through flowd_last_execution_id. */
     char             *last_execution_id;
+
+    /* The trace root flowd_resume resolves suspension tokens under and
+     * writes the resumed trace to. Heap-owned. Set by
+     * flowd_set_trace_dir and by every run given a trace directory.
+     * NULL until then. */
+    char             *trace_dir;
 };
 
 #endif /* FLOWD_RUNTIME_INTERNAL_H */

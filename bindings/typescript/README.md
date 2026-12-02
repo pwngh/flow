@@ -150,6 +150,10 @@ if (out instanceof Suspension) {
 }
 ```
 
+The token is an opaque id, not a path: store it and hand it back as it is. Any
+`Runtime` on the same IR and `traceDir` can resume it, once; a second resume
+throws `FlowdError` with code `R159`.
+
 Resume is a *separate* execution: it writes a new trace linked via `resumed_from`
 while the suspended trace stays `suspended`, untouched. Steps before the gate
 are restored from that trace, so a mutation is not repeated; steps after it run

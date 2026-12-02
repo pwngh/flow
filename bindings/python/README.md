@@ -133,6 +133,10 @@ if isinstance(out, Suspension):
     out = rt.resume(out.token, {"approver": "ops", "decision": "approve", ...})
 ```
 
+The token is an opaque id, not a path: store it and hand it back as it is. Any
+`Runtime` on the same IR and `trace_dir` can resume it, once; a second resume
+raises `FlowdError` with code `R159`.
+
 Resume is a *separate* execution: it writes a new trace linked via `resumed_from`
 while the suspended trace stays `suspended`, untouched. Steps before the gate
 are restored from that trace, so a mutation is not repeated; steps after it run
@@ -230,11 +234,11 @@ Details worth knowing:
 - **Errors.** A type error or a failed tool is a tool result with `isError`,
   carrying the runtime's diagnostic; the server keeps serving. Only an unknown
   tool name is a protocol error.
-- **Ids and tokens are checked.** An execution id names a directory, and the
-  runtime's suspension token is a file path. Both come back from the client,
-  so the client is given `flow/execution/id` in place of the path, and anything
-  that does not match the runtime's own formats is refused before it is used
-  to build a path.
+- **Ids and tokens are checked.** An execution id names a directory, so one
+  that does not match the runtime's format is refused before it is used to
+  build a path. A suspension token is the runtime's own opaque id
+  (`flow/execution/id`): the runtime checks it, resolves it under its trace
+  directory and never opens a path a client sends. A token resumes once.
 - **One call at a time.** `libflowd` is non-reentrant per handle; concurrent
   calls are serialized, and the C runtime runs on a worker thread, off the
   event loop. Use one server per `Runtime`, and keep host state that is bound
