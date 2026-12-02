@@ -185,8 +185,9 @@ function readIr(irPathOrJson: string): { raw: string; doc: IrDoc } {
   return { raw, doc };
 }
 
+/** The tool's signature as the IR declares it: "(id: string) -> int". */
 function signatureOf(tool: IrTool): string {
-  const params = (tool.input ?? []).map((p) => p.type).join(", ");
+  const params = (tool.input ?? []).map((p) => `${p.name}: ${p.type}`).join(", ");
   return `(${params}) -> ${tool.output}`;
 }
 
@@ -232,6 +233,15 @@ export interface RuntimeOptions {
   traceDir?: string;
   /** Recorded with every registration (host-chosen). */
   implVersion?: string;
+  /**
+   * The signature each implementation was written against, per IR tool name,
+   * in Flow syntax: `"(id: string) -> int"` (parameter names optional). The
+   * runtime compares it with the loaded IR and registration throws
+   * FlowdRegistrationError (R153) when they differ, so an implementation
+   * written for an older IR fails at startup, not mid-run. A tool with no
+   * entry is registered with the loaded IR's own signature.
+   */
+  signatures?: Record<string, string>;
 }
 
 /**
@@ -280,7 +290,7 @@ export class Runtime {
         );
       }
       const fn = this.wrap(tool.name, method);
-      const sig = signatureOf(tool);
+      const sig = opts.signatures?.[tool.name] ?? signatureOf(tool);
       const rc =
         tool.effect.level === "model"
           ? native().registerModel(this.handle, tool.name, sig, fn, ver)
@@ -290,8 +300,10 @@ export class Runtime {
             );
       if (rc !== 0) {
         this.close();
+        const detail =
+          rc === 153 ? ` (declared '${sig}', the IR declares '${signatureOf(tool)}')` : "";
         throw new FlowdRegistrationError(
-          `registering '${tool.name}': ${REGISTER_CODES[rc] ?? `code ${rc}`}`,
+          `registering '${tool.name}': ${REGISTER_CODES[rc] ?? `code ${rc}`}${detail}`,
           String(rc),
         );
       }
