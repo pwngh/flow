@@ -1,0 +1,5 @@
+package: @pwngh/money
+version: 0.3.0
+commit: 5c7d680f1717189f195f4c7aa38bdc89e8cf429b
+file: dist/money.js, built with npm ci && npm run build at that commit
+sha256: 6c394a9c66588aa0eef113cd607a45818aec047011e9a0404e6fd5b33456fb61
