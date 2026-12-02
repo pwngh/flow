@@ -60,6 +60,7 @@
 - `web/` is a playground that compiles and runs Flow in the browser with WebAssembly builds of `flowc` and `flowd`; tools are stubs, as in `flowd run`.
 - The playground's examples menu is built from `examples/` by `web/build.sh`; each example runs on the `--input` in its header comment.
 - On the paths CI exercises, the playground sends an API key only to `api.anthropic.com` and writes it to no browser storage or URL (`web/check_keys.js`, `web/browser_check.mjs`).
+- Without a key, the playground answers a `model()` call from `examples/recorded/<example>.json` when the tool, model id, output type and arguments match, and labels the answer recorded or synthetic; `scripts/record_examples.mjs` records real answers with a maintainer's key.
 
 ### Documentation
 

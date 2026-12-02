@@ -137,6 +137,8 @@
   .tool-card { border:1px solid var(--line); border-radius:6px; padding:8px; }
   .tool-card.unused { opacity:.5; }
   .tool-note { color:var(--mut); font:11px/1.4 ui-monospace, monospace; margin-bottom:6px; }
+  .rec-note { white-space:pre-wrap; margin:8px 0 0; }
+  .rec-note:empty { display:none; }
   .tool-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap;
                font:12px/1.3 ui-monospace, monospace; margin-bottom:6px; }
   .tool-name { color:var(--accent); }
@@ -242,7 +244,7 @@
       <div id="tools" class="tools"><div class="tool-empty">compile to populate</div></div></div>
   </div>
   <div class="col">
-    <div class="card"><h2>output<span id="ocount" class="count"></span></h2><div id="out" class="mono" aria-live="polite">&mdash;</div></div>
+    <div class="card"><h2>output<span id="ocount" class="count"></span></h2><div id="out" class="mono" aria-live="polite">&mdash;</div><div id="recnote" class="tool-note rec-note"></div></div>
     <div class="card"><h2>trace<button id="dltrace" class="copy" type="button" title="download this run as JSON — source, input, output, and the full provenance trace">&darr; json</button></h2><div id="trace"><div class="trace-row"><span class="k">run a flow to record a trace</span></div></div></div>
     <div class="card"><h2>IR &middot; flowc<span class="th-note"> &middot; compiled representation</span><button id="ircopy" class="copy" type="button">copy</button></h2><pre id="ir">&mdash;</pre></div>
     <div class="card"><h2>runs<span class="th-note"> &middot; history &amp; drift</span></h2>
@@ -271,12 +273,19 @@
 <script src="flowc.js"></script>
 <script src="flowd.js"></script>
 <script src="examples.js"></script>
+<script src="lib/model.js"></script>
+<script src="lib/recorded.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 
 /* The examples menu: every examples/*.flow, generated into examples.js by
  * web/build.sh, so the playground runs the same files the repository ships. */
 const TEMPLATES = EXAMPLES;
+/* Recorded model answers (examples/recorded/, web/lib/recorded.js): without a
+ * key, a model() call whose tool, model id, output type and arguments match a
+ * recording gets that answer, labeled, instead of the type default. */
+const RECORDED = FlowRecorded.recordedIndex(EXAMPLES);
+let servedRecorded = null;                           /* 'tool: label' lines during a run; null outside runAll (replay keeps the cards) */
 const SAMPLE = TEMPLATES.triage.src;
 const WS_KEY = 'flow.playground.v1';
 
@@ -868,6 +877,7 @@ function replayDiff() {
     return;
   }
   $('out').className = 'mono'; $('out').textContent = repOut;   /* output tracks the edited cards */
+  $('recnote').textContent = '';                     /* replay uses the cards, never recordings */
   renderReplayDiff(baseExec, execDir('/rep', flow), models[0].name);
 }
 function renderReplayDiff(baseExec, repExec, modelName) {
@@ -1069,41 +1079,10 @@ function exportTrace() {
 /* A Flow output type -> a JSON Schema for structured output. Records, lists, and
  * primitives map cleanly; anything else (sums) returns null and we prompt without
  * a schema and let the runtime type-check (R155). */
-function typeToSchema(name, depth) {
-  if (depth > 6) return null;
-  const prim = { int: 'integer', float: 'number', string: 'string', bool: 'boolean' }[name];
-  if (prim) return { type: prim };
-  if (name && name[0] === '[' && name.endsWith(']')) {
-    const e = typeToSchema(name.slice(1, -1).trim(), depth + 1);
-    return e ? { type: 'array', items: e } : null;
-  }
-  const t = irTypes.find(x => x.name === name);
-  if (t && t.kind === 'record') {
-    const properties = {}, required = [];
-    for (const f of t.fields) {
-      const s = typeToSchema(f.type, depth + 1);
-      if (!s) return null;
-      properties[f.name] = s; required.push(f.name);
-    }
-    return { type: 'object', properties, required, additionalProperties: false };
-  }
-  return null;
-}
-
 /* One real model() call, browser-direct. Returns the tool's output as a JSON
  * string (the runtime parses + type-checks it). Throws on an API/network error. */
 async function fetchModelOutput(p) {
-  const schema = typeToSchema(p.output, 0);
-  const body = {
-    model: curModel,
-    max_tokens: 1024,
-    system: 'You implement the tool `' + p.name + '` in a typed data pipeline. Infer its ' +
-            'behaviour from its name, decide the result for the given arguments, and return ' +
-            'only a JSON value of its declared output type' +
-            (schema ? '.' : ' (type: ' + p.output + ').'),
-    messages: [{ role: 'user', content: 'Arguments: ' + (p.args || '{}') }],
-  };
-  if (schema) body.output_config = { format: { type: 'json_schema', schema } };
+  const body = FlowModel.modelRequestBody(p, irTypes, curModel);   /* web/lib/model.js */
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -1249,7 +1228,10 @@ function runAll() {
 
   rmrf(flowd.FS, '/trace');                       /* one run's trace at a time */
   pendingToken = null;
+  servedRecorded = new Set();
   const out = callOwned(flowd, 'flow_run_hosted', [ir, $('input').value, '/trace']);
+  $('recnote').textContent = [...servedRecorded].map(l => l + '. Add a key to call the model.').join('\n');
+  servedRecorded = null;
   if (out === null) {
     const token = flowd.ccall('flow_suspension_token', 'string', [], []);
     if (token) {                                     /* paused for a human */
@@ -1304,6 +1286,10 @@ Promise.all([createFlowc(), createFlowd()]).then(([c, d]) => {
       if (key in modelCache && modelCache[key] !== null) return modelCache[key];   /* a null is a failed fetch, not an answer */
       realPending.push({ key, name, args: argsJson, output: t.output });
       return null;                                             /* stub this pass; run() resolves it */
+    }
+    if (servedRecorded && !apiKey && t && t.level === 'model') {   /* keyless run: a matching recording */
+      const rec = FlowRecorded.recordedAnswer(RECORDED, name, t.model, t.output, argsJson);
+      if (rec) { servedRecorded.add(name + ': ' + rec.label); return rec.output; }
     }
     return card;
   };

@@ -1,0 +1,20 @@
+{
+  "format": "flow-playground-recording",
+  "version": 1,
+  "source": "synthetic",
+  "note": "Synthetic: written by hand as a placeholder, not a model answer. scripts/record_examples.mjs replaces it with a real recording.",
+  "calls": [
+    {
+      "tool": "risk_check",
+      "model_id": "risk-v1",
+      "output_type": "RiskReport",
+      "args": {
+        "amount": 750
+      },
+      "output": {
+        "score": 640,
+        "flagged": false
+      }
+    }
+  ]
+}

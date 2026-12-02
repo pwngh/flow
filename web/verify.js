@@ -2,8 +2,9 @@
  *
  * Run after web/build.sh (CI does both). Compiles examples/triage.flow through
  * flowc.wasm and runs it through flowd.wasm, asserting the known outputs, then
- * checks that web/examples.js matches examples/ and that every example in it
- * compiles and runs with its input. Exits
+ * checks that web/examples.js matches examples/, that every example in it
+ * compiles and runs with its input, and that its recorded model answers are
+ * used. Exits
  * non-zero on any mismatch, so a regression in the glue, stub host, or build
  * fails CI rather than silently shipping a broken playground.
  */
@@ -12,6 +13,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const createFlowc = require('./flowc.js');
 const createFlowd = require('./flowd.js');
+const Recorded = require('./lib/recorded.js');
 
 let fails = 0;
 function check(label, got, want) {
@@ -61,6 +63,38 @@ function check(label, got, want) {
     const tok = p ? '' : d.ccall('flow_suspension_token', 'string', [], []) || '';
     const suspended = tok !== '' && tok !== before;
     check(`example ${name} runs on its input`, out !== null || suspended, true);
+
+    /* Recorded model answers (examples/recorded/), served the way the page serves
+     * them: every recorded call is made by the example, one answer at least
+     * differs from the stub default, and Flow accepts them (the run completes or
+     * suspends, rather than failing a type check). */
+    if (!ex.recorded) continue;
+    const tools = Object.fromEntries((JSON.parse(x.ir).tools || []).map(t => [t.name, t]));
+    const dp = d.ccall('flow_tool_defaults', 'number', ['string'], [x.ir]);
+    const stub = JSON.parse(d.UTF8ToString(dp)); d._free(dp);
+    const index = Recorded.recordedIndex({ [name]: ex });
+    const served = new Set();
+    globalThis.flowdServeTool = (tool, argsJson) => {
+      const t = tools[tool] || {}, eff = t.effect || {};
+      if (eff.level !== 'model') return null;
+      const rec = Recorded.recordedAnswer(index, tool, eff.model, t.output, argsJson);
+      if (rec) served.add(rec.key);
+      return rec ? rec.output : null;
+    };
+    const before2 = d.ccall('flow_suspension_token', 'string', [], []) || '';
+    const q = d.ccall('flow_run_hosted', 'number', ['string', 'string', 'string'], [x.ir, ex.input, '/rec_' + name]);
+    const recOut = q ? d.UTF8ToString(q) : null; if (q) d._free(q);
+    const tok2 = q ? '' : d.ccall('flow_suspension_token', 'string', [], []) || '';
+    for (const c of ex.recorded.calls)
+      check(`example ${name}: recorded ${c.tool} is used`,
+            served.has(Recorded.keyOf(c.tool, c.model_id, c.output_type, c.args)), true);
+    check(`example ${name}: a recorded answer differs from the stub default`,
+          ex.recorded.calls.some(c => Recorded.canon(c.output) !== Recorded.canon(stub[c.tool])), true);
+    check(`example ${name}: Flow accepts the recorded answers`,
+          recOut !== null || (tok2 !== '' && tok2 !== before2), true);
+    const returns = (JSON.parse(x.ir).flows[0] || {}).output;   /* a flow that returns the answer */
+    if (out !== null && recOut !== null && ex.recorded.calls.some(c => c.output_type === returns))
+      check(`example ${name}: output is the recorded answer, not the empty default`, recOut !== out, true);
   }
   globalThis.flowdServeTool = undefined;
 
