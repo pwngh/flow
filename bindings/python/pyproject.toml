@@ -32,3 +32,6 @@ Repository = "https://github.com/pwngh/flow"
 # Every package under flowd/ ships, so a new subpackage cannot be left out.
 [tool.setuptools.packages.find]
 include = ["flowd", "flowd.*"]
+
+[tool.setuptools.package-data]
+"flowd.session" = ["label_rules.json"]

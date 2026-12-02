@@ -1,0 +1,132 @@
+{
+ "about": "Claude Code's own tools, from the fixed table. Synthetic definitions.",
+ "rules_version": 1,
+ "cases": [
+  {
+   "tool": {
+    "name": "Read",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "Glob",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "Grep",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "WebFetch",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "WebSearch",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "Bash",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "Edit",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "Write",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "NotebookEdit",
+    "description": "Synthetic description.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  }
+ ]
+}

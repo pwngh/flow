@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "about": "Display-only tool labels. Never permission, never the release gate. A word matches as written or with a common English ending (s, es, ies, d, ed, ing). When a step finds both read and change words, change wins.",
+  "claude_code": {
+    "Read": "read",
+    "Glob": "read",
+    "Grep": "read",
+    "WebFetch": "read",
+    "WebSearch": "read",
+    "Bash": "change",
+    "Edit": "change",
+    "Write": "change",
+    "NotebookEdit": "change"
+  },
+  "name": {
+    "read": ["browse", "cat", "check", "count", "describe", "diff", "fetch", "find", "get", "glob", "grep", "head", "info", "inspect", "list", "lookup", "ls", "preview", "query", "read", "retrieve", "search", "show", "stat", "status", "tail", "view"],
+    "change": ["add", "apply", "approve", "archive", "assign", "book", "cancel", "charge", "close", "comment", "commit", "create", "delete", "deploy", "drop", "edit", "exec", "execute", "grant", "insert", "install", "invite", "kill", "merge", "modify", "move", "notify", "patch", "pay", "post", "publish", "push", "put", "refund", "reject", "remove", "rename", "reply", "restart", "revoke", "run", "schedule", "send", "set", "start", "stop", "submit", "transfer", "trigger", "truncate", "uninstall", "update", "upload", "upsert", "write"]
+  },
+  "description": {
+    "read": ["browse", "describe", "fetch", "find", "get", "inspect", "list", "look", "lookup", "query", "read", "retrieve", "return", "search", "show", "view"],
+    "change": ["add", "approve", "archive", "assign", "cancel", "charge", "create", "delete", "deploy", "edit", "execute", "insert", "install", "invite", "merge", "modify", "move", "notify", "publish", "push", "refund", "reject", "remove", "rename", "restart", "revoke", "run", "schedule", "send", "submit", "transfer", "trigger", "update", "upload", "write"]
+  }
+}
