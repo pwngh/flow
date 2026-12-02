@@ -2,8 +2,6 @@
 
 <img src="doc/assets/flow.png" width="340" alt="flow">
 
-# flow
-
 **Agent workflows you can audit and replay.**
 
 Write the workflow as a small typed program. Flow records what every step<br>
