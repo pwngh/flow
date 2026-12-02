@@ -1,0 +1,12 @@
+type Approval = { approver: string, ok: bool }
+
+tool await_human_approval(prompt: string) -> Approval
+  effect mutation
+
+tool notify(who: string) -> bool
+  effect mutation
+
+flow gate2(string) -> bool {
+  a = await_human_approval(it)
+  notify(a.approver)
+}

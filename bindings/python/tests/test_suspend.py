@@ -2,7 +2,9 @@
 
 import json
 
-from flowd import Runtime, Suspension, load_ir
+import pytest
+
+from flowd import FlowdError, Runtime, Suspension, load_ir
 
 
 def gate_runtime(tmp_path, ir):
@@ -43,3 +45,50 @@ def test_resume_writes_a_new_trace(tmp_path, ir):
     # original (suspended) + resumed = two execution dirs
     execs = list((tmp_path / "gate").glob("exec_*"))
     assert len(execs) == 2
+
+
+def gate2_runtime(tmp_path, ir, notified):
+    Gate2 = load_ir(ir("gate2"))
+
+    class Impl(Gate2):
+        def await_human_approval(self, prompt):
+            return None  # runtime intercepts
+
+        def notify(self, who):
+            notified.append(who)
+            return True
+
+    return Runtime(Impl(), trace_dir=str(tmp_path))
+
+
+def test_steps_after_the_gate_run_on_resume(tmp_path, ir):
+    notified = []
+    with gate2_runtime(tmp_path, ir, notified) as rt:
+        susp = rt.run("approve?")
+        assert isinstance(susp, Suspension) and notified == []
+        assert susp.resume({"approver": "ops", "ok": True}) is True
+        resumed = tmp_path / "gate2" / rt.last_execution_id
+    assert notified == ["ops"]  # the step after the gate ran, once
+    manifest = json.loads((resumed / "manifest.json").read_text())
+    assert manifest["status"] == "complete"
+    kinds = [
+        json.loads((resumed / "nodes" / f"n{i}.json").read_text())["node_kind"]
+        for i in range(manifest["node_count"])
+    ]
+    assert kinds == ["input", "suspension", "tool_call", "output"]
+
+
+def test_replay_of_a_suspended_and_of_a_resumed_record(tmp_path, ir):
+    notified = []
+    with gate2_runtime(tmp_path, ir, notified) as rt:
+        susp = rt.run("approve?")
+        suspended = tmp_path / "gate2" / rt.last_execution_id
+        susp.resume({"approver": "ops", "ok": True})
+        resumed = tmp_path / "gate2" / rt.last_execution_id
+        # A suspended record has no output to replay.
+        with pytest.raises(FlowdError) as exc:
+            rt.replay(suspended, tmp_path / "rep")
+        assert exc.value.code == "R158" and "suspended" in str(exc.value)
+        # The resumed record replays; the decision and notify are restored.
+        assert rt.replay(resumed, tmp_path / "rep") is True
+    assert notified == ["ops"]
