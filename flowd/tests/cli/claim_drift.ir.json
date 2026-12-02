@@ -1,0 +1,190 @@
+{
+  "ir_version": "1.0",
+  "compiled_at": "1970-01-01T00:00:00Z",
+  "source_file": "tests/cli/claim_drift.flow",
+  "types": [
+    {
+      "name": "Claim",
+      "kind": "record",
+      "fields": [
+        {"name": "id", "type": "string"},
+        {"name": "amount", "type": "int"}
+      ]
+    },
+    {
+      "name": "Policy",
+      "kind": "record",
+      "fields": [
+        {"name": "limit", "type": "int"},
+        {"name": "active", "type": "bool"}
+      ]
+    },
+    {
+      "name": "Risk",
+      "kind": "record",
+      "fields": [
+        {"name": "score", "type": "int"},
+        {"name": "flagged", "type": "bool"}
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "lookup_policy",
+      "input": [
+        {"name": "id", "type": "string"}
+      ],
+      "output": "Policy",
+      "effect": {
+        "level": "deterministic"
+      }
+    },
+    {
+      "name": "risk_check",
+      "input": [
+        {"name": "amount", "type": "int"}
+      ],
+      "output": "Risk",
+      "effect": {
+        "level": "model",
+        "model": "risk-v1"
+      }
+    },
+    {
+      "name": "record_decision",
+      "input": [
+        {"name": "id", "type": "string"},
+        {"name": "score", "type": "int"}
+      ],
+      "output": "bool",
+      "effect": {
+        "level": "mutation"
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "adjudicate",
+      "params": [
+        {"name": "it", "type": "Claim", "implicit": true}
+      ],
+      "output": "int",
+      "bindings": [
+        {
+          "name": "policy",
+          "expr": {
+            "kind": "call",
+            "tool": "lookup_policy",
+            "args": [
+              {
+                "field": "id",
+                "value": {
+                  "kind": "path",
+                  "segments": ["it", "id"]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "risk",
+          "expr": {
+            "kind": "call",
+            "tool": "risk_check",
+            "args": [
+              {
+                "field": "amount",
+                "value": {
+                  "kind": "path",
+                  "segments": ["it", "amount"]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "saved",
+          "expr": {
+            "kind": "call",
+            "tool": "record_decision",
+            "args": [
+              {
+                "field": "id",
+                "value": {
+                  "kind": "path",
+                  "segments": ["it", "id"]
+                }
+              },
+              {
+                "field": "score",
+                "value": {
+                  "kind": "binop",
+                  "op": "+",
+                  "left": {
+                    "kind": "path",
+                    "segments": ["risk", "score"]
+                  },
+                  "right": {
+                    "kind": "literal",
+                    "value": 1,
+                    "type": "int"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "return": {
+        "kind": "conditional",
+        "branches": [
+          {
+            "cond": {
+              "kind": "binop",
+              "op": ">",
+              "left": {
+                "kind": "path",
+                "segments": ["it", "amount"]
+              },
+              "right": {
+                "kind": "literal",
+                "value": 1000,
+                "type": "int"
+              }
+            },
+            "consequent": {
+              "kind": "literal",
+              "value": 3,
+              "type": "int"
+            }
+          },
+          {
+            "cond": {
+              "kind": "binop",
+              "op": ">",
+              "left": {
+                "kind": "path",
+                "segments": ["it", "amount"]
+              },
+              "right": {
+                "kind": "literal",
+                "value": 100,
+                "type": "int"
+              }
+            },
+            "consequent": {
+              "kind": "literal",
+              "value": 2,
+              "type": "int"
+            }
+          }
+        ],
+        "else": {
+          "kind": "literal",
+          "value": 1,
+          "type": "int"
+        }
+      }
+    }
+  ]
+}

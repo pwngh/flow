@@ -1,13 +1,14 @@
 /*
  * main.c — command-line entry point for the Flow runtime.
  *
- * The standalone flowd binary exposes three subcommands: `run`
+ * The standalone flowd binary exposes these subcommands: `run`
  * (execute a flow from a compiled IR against type-directed stub tools,
- * writing a full trace), `replay` (strict-compare two trace dirs and
- * exit non-zero on any divergence), and `diff` (report per-node
- * differences between two traces). Note that `replay` here only
- * compares existing traces; re-executing a recorded run against a new
- * model is done through the C API (flowd_replay), not this binary.
+ * writing a full trace), `trace` (print a readable view of one
+ * recorded run), `rerun` (re-execute a recorded run and write a new
+ * trace), `replay` (strict-compare two trace dirs and exit non-zero on
+ * any divergence), and `diff` (report per-node differences between two
+ * traces). Note that `replay` here only compares existing traces;
+ * `rerun` is the subcommand that re-executes one, through flowd_replay.
  * Production execution with real tool behavior happens through libflowd,
  * called from a host program or a language binding — the host owns the
  * tool implementations; `run`'s stubs make the flowc -> flowd chain
@@ -21,11 +22,15 @@
  * surface and may change between phases.
  */
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #include "flowd.h"
+#include "adapters/anthropic.h"
 #include "ir_load.h"
 #include "value.h"
 #include "trace.h"
@@ -43,6 +48,8 @@ print_help(void)
         "\n"
         "subcommands:\n"
         "  run           execute a flow from a compiled IR and write a trace\n"
+        "  trace         print a readable view of one recorded run\n"
+        "  rerun         re-execute a recorded run and write a new trace\n"
         "  replay        strict-compare two trace dirs (exit 1 on any divergence)\n"
         "  diff          compare two traces and report per-node differences\n"
         "\n"
@@ -56,11 +63,28 @@ print_help(void)
         "      The flow's own logic runs for real; only the tools are stubbed.\n"
         "      For real tool behavior, link libflowd and register your own.\n"
         "\n"
+        "trace:\n"
+        "  flowd trace <trace_dir> [--json]\n"
+        "      Prints the flow, execution id, status, elapsed time and the\n"
+        "      token and cost totals, then every step with its kind, effect\n"
+        "      level, tool or model, inputs and output.\n"
+        "      --json      print the manifest and node records as JSON\n"
+        "\n"
+        "rerun:\n"
+        "  flowd rerun <ir.json> <trace_dir> [--model ID] [--trace-dir DIR]\n"
+        "      Re-executes the run recorded in <trace_dir>, prints its output\n"
+        "      and writes a new trace. No tool runs again: every tool step is\n"
+        "      restored from the record, so no host is needed.\n"
+        "      --model     run the model steps again on this model. Without a\n"
+        "                  host, only claude-* models work, through the built-in\n"
+        "                  Anthropic adapter, and ANTHROPIC_API_KEY must be set.\n"
+        "      --trace-dir root for the new trace (default: ./traces-rerun)\n"
+        "\n"
         "replay / diff:\n"
         "  flowd replay <trace_a> <trace_b>   strict compare; exit 1 on divergence\n"
         "  flowd diff   <trace_a> <trace_b>   report per-node divergences as JSON\n"
-        "      Both compare two existing trace dirs. Re-executing a recorded run\n"
-        "      against a new model is done via the C API (flowd_replay), not here.\n"
+        "      Both compare two existing trace dirs. Neither runs anything;\n"
+        "      use rerun to re-execute a recorded run.\n"
         "\n"
         "options:\n"
         "  --help                  show this help and exit\n"
@@ -154,6 +178,487 @@ cmd_run(int argc, char **argv)
     }
 
     free(input);
+    flowd_destroy(rt);
+    diag_destroy(diag);
+    return rc;
+}
+
+/* `trace` subcommand: print one recorded run. Everything printed comes
+ * from the trace directory through the trace reader, so the same trace
+ * always prints the same bytes. */
+
+/* Longest value printed in the text view. Longer values are cut and
+ * marked with their full size; --json always prints them whole. */
+#define TRACE_VALUE_MAX 200u
+
+static const char *
+json_str(const cJSON *obj, const char *key, const char *dflt)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsString(v) ? cJSON_GetStringValue(v) : dflt;
+}
+
+static double
+json_num(const cJSON *obj, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsNumber(v) ? v->valuedouble : 0.0;
+}
+
+/* Print one "    label  value" line. A NULL value prints as a marker.
+ * A long value is cut on a UTF-8 character boundary. */
+static void
+print_value_line(const char *label, const char *value)
+{
+    if (value == NULL) {
+        printf("    %-7s (not recorded)\n", label);
+        return;
+    }
+    size_t len = strlen(value);
+    if (len <= TRACE_VALUE_MAX) {
+        printf("    %-7s %s\n", label, value);
+        return;
+    }
+    size_t cut = TRACE_VALUE_MAX;
+    while (cut > 0 && ((unsigned char)value[cut] & 0xC0u) == 0x80u) cut--;
+    printf("    %-7s %.*s ... (%zu bytes)\n", label, (int)cut, value, len);
+}
+
+/* The header line of one step: id, kind, effect level, then the tool,
+ * model or subflow the step called, and its elapsed time. */
+static void
+print_step_header(const char *id, const cJSON *node)
+{
+    printf("%s  %s  %s", id,
+           json_str(node, "node_kind", "?"),
+           json_str(node, "effect_level", "?"));
+    const char *tool     = json_str(node, "tool", NULL);
+    const char *model    = json_str(node, "model", NULL);
+    const char *provider = json_str(node, "provider", NULL);
+    const char *callee   = json_str(node, "callee_flow", NULL);
+    if (tool)     printf("  tool %s", tool);
+    if (model)    printf("  model %s", model);
+    if (provider) printf(" (%s)", provider);
+    if (callee)   printf("  flow %s", callee);
+    printf("  %.0f ms\n", json_num(node, "elapsed_ms"));
+}
+
+static void
+print_step(const trace_reader_t *r, const char *id, const cJSON *node)
+{
+    print_step_header(id, node);
+
+    const cJSON *invs = cJSON_GetObjectItemCaseSensitive(node, "invocations");
+    int n_inv = cJSON_IsArray(invs) ? cJSON_GetArraySize(invs) : 0;
+    for (int i = 0; i < n_inv; i++) {
+        const cJSON *inv = cJSON_GetArrayItem(invs, i);
+        if (n_inv > 1) printf("    [%d]\n", i);
+        /* The input and output nodes record no inputs. */
+        if (cJSON_GetObjectItemCaseSensitive(inv, "inputs") != NULL) {
+            char *in = trace_reader_invocation_inputs(r, id, (size_t)i);
+            print_value_line("inputs", in);
+            free(in);
+        }
+        char *out = trace_reader_invocation_output(r, id, (size_t)i);
+        print_value_line("output", out);
+        free(out);
+    }
+
+    if (cJSON_GetObjectItemCaseSensitive(node, "tokens_in") != NULL) {
+        printf("    %-7s %.0f in, %.0f out, %.4f cents\n", "tokens",
+               json_num(node, "tokens_in"), json_num(node, "tokens_out"),
+               json_num(node, "cost_cents"));
+    }
+    const cJSON *rep = cJSON_GetObjectItemCaseSensitive(node, "replay_of");
+    if (cJSON_IsObject(rep)) {
+        printf("    %-7s %s\n", "replay", json_str(rep, "mode", "?"));
+    }
+    const cJSON *err = cJSON_GetObjectItemCaseSensitive(node, "errors");
+    if (cJSON_IsObject(err)) {
+        printf("    %-7s %s\n", "error", json_str(err, "message", "?"));
+    }
+}
+
+static int
+cmd_trace(int argc, char **argv)
+{
+    const char *dir = NULL;
+    bool json = false;
+
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--json") == 0) {
+            json = true;
+        } else if (argv[i][0] != '-' && dir == NULL) {
+            dir = argv[i];
+        } else {
+            fprintf(stderr, "flowd trace: unexpected argument '%s'\n",
+                    argv[i]);
+            return 2;
+        }
+    }
+    if (dir == NULL) {
+        fputs("flowd: trace <trace_dir> [--json]\n", stderr);
+        return 2;
+    }
+
+    DiagStream *diag = diag_create();
+    diag_attach_stderr(diag);
+    trace_reader_t *r = trace_reader_open(dir, "flowd-cli", diag);
+    if (r == NULL) { diag_destroy(diag); return 2; }
+
+    /* Load every node record before printing, so a trace with a missing
+     * record fails cleanly instead of printing half a view. */
+    const cJSON *manifest = trace_reader_manifest(r);
+    size_t n = trace_reader_node_count(r);
+    cJSON *nodes = cJSON_CreateArray();
+    int rc = 0;
+    for (size_t i = 0; i < n && rc == 0; i++) {
+        char nid[24]; snprintf(nid, sizeof nid, "n%zu", i);
+        cJSON *node = trace_reader_node(r, nid);
+        if (node == NULL) {
+            fprintf(stderr, "flowd trace: %s: cannot read nodes/%s.json "
+                            "(manifest lists %zu nodes)\n", dir, nid, n);
+            rc = 2;
+        } else {
+            cJSON_AddItemToArray(nodes, node);
+        }
+    }
+
+    if (rc == 0 && json) {
+        cJSON *doc = cJSON_CreateObject();
+        cJSON_AddItemToObject(doc, "manifest", cJSON_Duplicate(manifest, 1));
+        cJSON_AddItemToObject(doc, "nodes", nodes);
+        nodes = NULL;
+        char *text = cJSON_Print(doc);
+        if (text) printf("%s\n", text);
+        free(text);
+        cJSON_Delete(doc);
+    } else if (rc == 0) {
+        const cJSON *budget =
+            cJSON_GetObjectItemCaseSensitive(manifest, "budget_summary");
+        printf("flow       %s\n", json_str(manifest, "flow", "?"));
+        printf("execution  %s\n", json_str(manifest, "execution_id", "?"));
+        printf("status     %s\n", json_str(manifest, "status", "?"));
+        printf("elapsed    %.0f ms\n", json_num(manifest, "elapsed_ms"));
+        printf("tokens     %.0f in, %.0f out\n",
+               json_num(budget, "tokens_in"), json_num(budget, "tokens_out"));
+        printf("cost       %.4f cents\n", json_num(budget, "cost_cents"));
+        printf("steps      %zu\n", n);
+        for (size_t i = 0; i < n; i++) {
+            char nid[24]; snprintf(nid, sizeof nid, "n%zu", i);
+            putchar('\n');
+            print_step(r, nid, cJSON_GetArrayItem(nodes, (int)i));
+        }
+    }
+
+    cJSON_Delete(nodes);
+    trace_reader_close(r);
+    diag_destroy(diag);
+    return rc;
+}
+
+/* `rerun` subcommand: re-execute a recorded run through flowd_replay.
+ * The helpers below are also what locate the trace a replay wrote,
+ * since flowd_replay returns only the output. */
+
+static char *
+path_join(const char *a, const char *b)
+{
+    size_t la = strlen(a), lb = strlen(b);
+    char *p = malloc(la + 1u + lb + 1u);
+    if (p == NULL) return NULL;
+    memcpy(p, a, la);
+    p[la] = '/';
+    memcpy(p + la + 1u, b, lb + 1u);
+    return p;
+}
+
+/* One recorded run on disk: its directory, and the identity of its
+ * manifest file. The trace writer puts a manifest in place with a
+ * rename, so a new or rewritten trace always has a manifest inode that
+ * was not there before. */
+typedef struct {
+    char *dir;
+    dev_t dev;
+    ino_t ino;
+} run_entry_t;
+
+typedef struct {
+    run_entry_t *v;
+    size_t       n;
+    size_t       cap;
+} run_list_t;
+
+static void
+run_list_free(run_list_t *l)
+{
+    for (size_t i = 0; i < l->n; i++) free(l->v[i].dir);
+    free(l->v);
+    l->v = NULL; l->n = 0; l->cap = 0;
+}
+
+/* Add `dir` to the list if it holds a manifest. Takes ownership of
+ * `dir`. Returns 1 when added, 0 when `dir` is not a trace. */
+static int
+run_list_add(run_list_t *l, char *dir)
+{
+    if (dir == NULL) return 0;
+    char *mp = path_join(dir, "manifest.json");
+    struct stat st;
+    int is_run = mp != NULL && stat(mp, &st) == 0 && S_ISREG(st.st_mode);
+    free(mp);
+    if (is_run && l->n == l->cap) {
+        size_t ncap = l->cap ? l->cap * 2u : 16u;
+        run_entry_t *g = realloc(l->v, ncap * sizeof *g);
+        if (g == NULL) is_run = 0;
+        else { l->v = g; l->cap = ncap; }
+    }
+    if (!is_run) { free(dir); return 0; }
+    l->v[l->n].dir = dir;
+    l->v[l->n].dev = st.st_dev;
+    l->v[l->n].ino = st.st_ino;
+    l->n++;
+    return 1;
+}
+
+static int
+run_entry_cmp(const void *a, const void *b)
+{
+    return strcmp(((const run_entry_t *)a)->dir,
+                  ((const run_entry_t *)b)->dir);
+}
+
+/* List the runs under a trace root, sorted by path. The layout is
+ * <root>/<flow>/<execution_id>/; a root that is itself one flow's
+ * directory (<execution_id>/ directly inside) is accepted too. A
+ * missing root lists nothing. */
+static void
+run_list_scan(run_list_t *l, const char *root)
+{
+    DIR *d = opendir(root);
+    if (d == NULL) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        char *child = path_join(root, e->d_name);
+        if (child == NULL) continue;
+        char *keep = strdup(child);
+        if (run_list_add(l, keep)) { free(child); continue; }
+        DIR *d2 = opendir(child);
+        if (d2 != NULL) {
+            struct dirent *e2;
+            while ((e2 = readdir(d2)) != NULL) {
+                if (e2->d_name[0] == '.') continue;
+                run_list_add(l, path_join(child, e2->d_name));
+            }
+            closedir(d2);
+        }
+        free(child);
+    }
+    closedir(d);
+    if (l->n > 1) qsort(l->v, l->n, sizeof *l->v, run_entry_cmp);
+}
+
+/* The trace written under `root` since `before` was listed: the first
+ * run whose manifest was not there then. Heap path, or NULL. */
+static char *
+find_new_run(const run_list_t *before, const char *root)
+{
+    run_list_t after = {0};
+    run_list_scan(&after, root);
+    char *found = NULL;
+    for (size_t i = 0; i < after.n && found == NULL; i++) {
+        bool old = false;
+        for (size_t k = 0; k < before->n && !old; k++) {
+            old = before->v[k].ino == after.v[i].ino
+               && before->v[k].dev == after.v[i].dev
+               && strcmp(before->v[k].dir, after.v[i].dir) == 0;
+        }
+        if (!old) found = strdup(after.v[i].dir);
+    }
+    run_list_free(&after);
+    return found;
+}
+
+/* Re-execute the run recorded in `original_dir`, writing the new trace
+ * under `new_root`. With `model` NULL every step is restored from the
+ * record; with a model id the model steps run again on that model.
+ * Returns the output JSON and sets *new_dir to the new trace directory
+ * (NULL if none was written). On failure returns NULL and sets *err to
+ * the runtime's error JSON. The caller frees all three. */
+static char *
+rerun_trace(flowd_runtime *rt, const char *flow, const char *original_dir,
+            const char *new_root, const char *model,
+            char **new_dir, char **err)
+{
+    *new_dir = NULL;
+    *err = NULL;
+    run_list_t before = {0};
+    run_list_scan(&before, new_root);
+    char *out = flowd_replay(rt, flow, original_dir, new_root, model);
+    if (out != NULL) *new_dir = find_new_run(&before, new_root);
+    else             *err = flowd_last_error_json(rt);
+    run_list_free(&before);
+    return out;
+}
+
+/* Storage for the provider a model replay registers. The runtime
+ * borrows the adapter, so this must outlive the runtime. */
+typedef struct {
+    anthropic_adapter_config_t cfg;
+    flowd_provider_adapter_t   adapter;
+} cli_provider_t;
+
+/* Register a provider that can serve `model`.
+ *
+ * The CLI has no host, so it can only offer the provider built into
+ * libflowd: the Anthropic adapter. It serves claude-* model ids, needs
+ * an API key, sends the step's `prompt` string and returns the reply
+ * as a string. Any other model needs a host program that registers its
+ * own provider. Returns 0, or -1 after printing the reason. */
+static int
+cli_register_provider(flowd_runtime *rt, const char *cmd, const char *model,
+                      cli_provider_t *p)
+{
+    memset(p, 0, sizeof *p);
+    p->adapter = anthropic_adapter(&p->cfg);
+    if (!p->adapter.supports_model(model, p->adapter.user_ctx)) {
+        fprintf(stderr,
+            "flowd %s: no built-in provider serves model '%s'.\n"
+            "A model replay needs a host that registers a provider "
+            "(flowd_register_provider).\n"
+            "Without a host, flowd can only replay claude-* models, "
+            "through its Anthropic adapter.\n", cmd, model);
+        return -1;
+    }
+    const char *key  = getenv("ANTHROPIC_API_KEY");
+    const char *base = getenv("ANTHROPIC_BASE_URL");
+    if (key == NULL || key[0] == '\0') {
+        fprintf(stderr,
+            "flowd %s: model '%s' runs through the built-in Anthropic "
+            "adapter, which needs ANTHROPIC_API_KEY in the environment.\n",
+            cmd, model);
+        return -1;
+    }
+    p->cfg.api_key    = key;
+    p->cfg.base_url   = (base != NULL && base[0] != '\0') ? base : NULL;
+    p->cfg.timeout_ms = 60000u;
+    if (flowd_register_provider(rt, &p->adapter) != 0) {
+        fprintf(stderr, "flowd %s: cannot register the Anthropic adapter\n",
+                cmd);
+        return -1;
+    }
+    return 0;
+}
+
+/* True when `a` and `b` name the same existing directory. */
+static bool
+same_dir(const char *a, const char *b)
+{
+    struct stat sa, sb;
+    return stat(a, &sa) == 0 && stat(b, &sb) == 0
+        && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
+/* Read the flow name a trace records. Heap string, or NULL after the
+ * reader has reported why the trace cannot be read. */
+static char *
+recorded_flow_name(const char *trace_dir, DiagStream *diag)
+{
+    trace_reader_t *r = trace_reader_open(trace_dir, "flowd-cli", diag);
+    if (r == NULL) return NULL;
+    const char *f = json_str(trace_reader_manifest(r), "flow", NULL);
+    char *flow = f ? strdup(f) : NULL;
+    if (flow == NULL) {
+        fprintf(stderr, "flowd: %s: manifest names no flow\n", trace_dir);
+    }
+    trace_reader_close(r);
+    return flow;
+}
+
+static int
+cmd_rerun(int argc, char **argv)
+{
+    const char *ir_path   = NULL;
+    const char *original  = NULL;
+    const char *model     = NULL;
+    const char *trace_dir = "traces-rerun";
+
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) {
+            model = argv[++i];
+        } else if (strcmp(argv[i], "--trace-dir") == 0 && i + 1 < argc) {
+            trace_dir = argv[++i];
+        } else if (argv[i][0] != '-' && ir_path == NULL) {
+            ir_path = argv[i];
+        } else if (argv[i][0] != '-' && original == NULL) {
+            original = argv[i];
+        } else {
+            fprintf(stderr, "flowd rerun: unexpected argument '%s'\n",
+                    argv[i]);
+            return 2;
+        }
+    }
+    if (ir_path == NULL || original == NULL) {
+        fputs("flowd: rerun <ir.json> <trace_dir> [--model ID] "
+              "[--trace-dir DIR]\n", stderr);
+        return 2;
+    }
+
+    DiagStream *diag = diag_create();
+    diag_set_max_errors(diag, 0);
+    diag_attach_stderr(diag);
+    flowd_runtime *rt = flowd_load_ir_file(ir_path, diag);
+    if (rt == NULL) { diag_destroy(diag); return 1; }
+
+    cli_provider_t provider;
+    char *flow = recorded_flow_name(original, diag);
+    char *out = NULL, *new_dir = NULL, *err = NULL;
+    int rc;
+
+    /* <original>/../.. is the root the original was written under.
+     * When FLOWD_EXECUTION_ID_SUFFIX pins execution ids (6 bytes or
+     * more, as the trace writer requires), a new trace there can get
+     * the original's own directory and replace it. Unpinned ids carry
+     * a fresh random suffix. */
+    char *orig_root = path_join(original, "../..");
+    const char *pin = getenv("FLOWD_EXECUTION_ID_SUFFIX");
+    bool pinned = pin != NULL && strlen(pin) >= 6u;
+
+    if (flow == NULL) {
+        rc = 2;
+    } else if (flowd_flow_by_name(rt, flow) == NULL) {
+        fprintf(stderr, "flowd rerun: the trace records flow '%s', which "
+                        "%s does not declare\n", flow, ir_path);
+        rc = 1;
+    } else if (pinned && orig_root != NULL && same_dir(orig_root, trace_dir)) {
+        fprintf(stderr, "flowd rerun: --trace-dir %s holds the original "
+                        "trace and FLOWD_EXECUTION_ID_SUFFIX is set, so the "
+                        "new trace could replace it; pick another "
+                        "directory\n", trace_dir);
+        rc = 2;
+    } else if (model != NULL
+               && cli_register_provider(rt, "rerun", model, &provider) != 0) {
+        rc = 2;
+    } else if ((out = rerun_trace(rt, flow, original, trace_dir, model,
+                                  &new_dir, &err)) == NULL) {
+        fprintf(stderr, "flowd: rerun failed: %s\n", err ? err : "(unknown)");
+        rc = 1;
+    } else if (new_dir == NULL) {
+        fprintf(stderr, "flowd: rerun wrote no trace under %s\n", trace_dir);
+        rc = 1;
+    } else {
+        printf("%s\n", out);
+        fflush(stdout);
+        fprintf(stderr, "flowd: trace written to %s\n", new_dir);
+        rc = 0;
+    }
+
+    free(orig_root);
+    free(out);
+    free(new_dir);
+    free(err);
+    free(flow);
     flowd_destroy(rt);
     diag_destroy(diag);
     return rc;
@@ -269,9 +774,8 @@ diff_traces(const char *path_a, const char *path_b, bool verbose)
 }
 
 /* replay <trace_a> <trace_b>: strict equality. Exit 0 only if no
- * divergences. The "re-execute against live IR" framing from the
- * brief is implemented via the C API tests; the CLI compares the
- * resulting traces. */
+ * divergences. This only compares; `rerun` is what re-executes a
+ * recorded run and writes the trace this is then pointed at. */
 static int
 cmd_replay(int argc, char **argv)
 {
@@ -367,6 +871,12 @@ main(int argc, char **argv)
     }
     if (strcmp(argv[1], "run") == 0) {
         return cmd_run(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "trace") == 0) {
+        return cmd_trace(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "rerun") == 0) {
+        return cmd_rerun(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "replay") == 0) {
         return cmd_replay(argc - 2, argv + 2);

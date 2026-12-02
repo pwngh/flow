@@ -5,6 +5,7 @@ src/*.o
 
 # Built test binaries and debug bundles
 tests/api/test_buffer_vs_file
+tests/api/test_recompile_after_error
 tests/api/test_reset_cycle
 *.dSYM
 
