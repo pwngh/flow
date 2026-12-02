@@ -285,6 +285,19 @@ int flowd_set_budget(flowd_runtime *rt,
                      uint64_t       elapsed_ms_limit);
 
 /*
+ * Set the handle's trace root: the directory flowd_resume resolves a
+ * suspension token under, and writes the resumed trace to. It is the
+ * same directory the suspended run was given as trace_dir.
+ *
+ * A run with a trace_dir sets the root too, so a token can be resumed
+ * on the handle that produced it with no further call. A fresh handle
+ * (another process, a later request) has no root until this is called.
+ * NULL or "" clears it. Returns 0, or 150 on a NULL runtime or an
+ * allocation failure.
+ */
+int flowd_set_trace_dir(flowd_runtime *rt, const char *trace_dir);
+
+/*
  * Request cooperative cancellation of the in-progress run on this
  * runtime. The executor checks at each binding boundary and, if set,
  * aborts the run: flowd_run returns NULL and the trace is sealed with
@@ -312,6 +325,15 @@ int flowd_cancel(flowd_runtime *rt);
  *                      "suspended" forever; resumption never
  *                      mutates it. On completion or error,
  *                      *suspension_token is set to NULL.
+ *
+ *                      The token is an opaque id, not a path. Store
+ *                      it and hand it back unchanged. A run given no
+ *                      trace_dir cannot be resumed and returns NULL
+ *                      here even when it suspends.
+ *
+ * A run given a trace_dir also makes it the handle's trace root, the
+ * directory flowd_resume resolves tokens under (see
+ * flowd_set_trace_dir).
  *
  * Returns the flow's output as a heap-allocated JSON string on
  * completion (caller frees), or NULL on suspension or error.
@@ -397,7 +419,21 @@ char *flowd_replay(flowd_runtime *rt,
  * is extended (a new sibling trace), never edited in place.
  *
  *   token            from a prior flowd_run / flowd_resume's
- *                    suspension_token out-parameter.
+ *                    suspension_token out-parameter. The runtime
+ *                    checks its shape and looks the suspension up
+ *                    under the handle's trace root (see
+ *                    flowd_set_trace_dir). It never opens a path the
+ *                    caller supplies: a token that is a path, names
+ *                    another flow, or matches no suspension under the
+ *                    root fails with R155.
+ *
+ *                    A token resumes once. When a resume completes or
+ *                    suspends again, the token is spent and a second
+ *                    resume fails with R159. A resume that fails (a
+ *                    decision of the wrong type, a failing tool)
+ *                    leaves the token usable, so the host can retry.
+ *                    Two resumes racing on one token: one runs, the
+ *                    other fails with R159.
  *   decision_json    JSON value injected at the suspension point.
  *                    Must conform to the suspended tool's declared
  *                    output type; type mismatch is R155.

@@ -439,6 +439,21 @@ new_node(trace_writer_t *w, const char *kind, const char *effect_level)
     return n;
 }
 
+char *
+trace_execution_dir(const char *trace_root, const char *flow_name,
+                    const char *execution_id)
+{
+    if (!trace_root || !flow_name || !execution_id) return NULL;
+    char *sl = slug(flow_name);
+    if (!sl) return NULL;
+    size_t n = strlen(trace_root) + 1u + strlen(sl) + 1u +
+               strlen(execution_id) + 1u;
+    char *dir = malloc(n);
+    if (dir) snprintf(dir, n, "%s/%s/%s", trace_root, sl, execution_id);
+    free(sl);
+    return dir;
+}
+
 static node_acc_t *
 find_node(trace_writer_t *w, const char *id)
 {

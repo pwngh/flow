@@ -70,6 +70,43 @@ or
 The standardized shape lets downstream justification tools consume
 it without per-host adaptation, and gives the forthcoming trace UI
 a payload it can render natively.
+.SH SUSPENSION TOKENS
+A run that suspends returns a token.  The token is an opaque id of
+the form
+.IR flow / execution_id / suspension_id .
+It names the suspension record the run wrote; it is not a path and
+the trace directory is not part of it.  A host stores the token and
+hands it back unchanged.
+.PP
+To resume, the runtime checks the token's shape (three parts, each
+of letters, digits and underscores), requires the flow to be one of
+the loaded IR, and looks the record up under the handle's trace
+directory: the directory the suspended run was given, set on a
+fresh handle with
+.BR flowd_set_trace_dir .
+No path a caller supplies is opened.  A token that is a path, that
+contains
+.BR .. ,
+that names another flow, or that matches no suspension under the
+trace directory fails with
+.BR R155 .
+The record must also carry the same flow and suspension id as the
+token.
+.PP
+A token resumes once.  The runtime claims it by creating
+.I suspensions/<id>.resumed
+exclusively, so of two resumes racing on one token exactly one
+runs.  When the resume completes or suspends again the token is
+spent, and any later resume fails with
+.BR R159 .
+When the resume fails (the decision has the wrong type, a tool
+after the gate fails) the claim is dropped and the token stays
+usable, so the host can correct the decision or retry.  Steps after
+the gate may then run again; make their mutations idempotent.  If
+the process dies in the middle of a resume the claim stays; remove
+the
+.I .resumed
+file to release the token.
 .SH RESUMPTION PROTOCOL
 The runtime's resume API,
 .BR flowd_resume (3),
@@ -92,7 +129,10 @@ they would in an uninterrupted run, and the resumed trace records
 every node through to the output.  If a later step is another gate,
 the resumed execution suspends there and returns a new token.
 .PP
-The original suspended trace is unchanged.  Its manifest stays
+The original suspended trace is not rewritten; the resume only adds
+the
+.I .resumed
+marker described above.  Its manifest stays
 .BR "\(dqstatus\(dq: \(dqsuspended\(dq"
 forever \(em because that is what it was.  The trace store is
 append-only; history is not edited, it is extended.  A flow that

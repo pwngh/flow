@@ -11,6 +11,7 @@
  *   - flowd_set_redactor       install a value redactor
  *   - flowd_set_budget         set token/cost/elapsed limits
  *   - flowd_cancel             request cooperative cancellation
+ *   - flowd_set_trace_dir      set the root suspension tokens resolve under
  *   - flowd_run / _run_named   execute a flow, writing a trace
  *   - flowd_resume             resume a suspended run from its token
  *   - flowd_replay             re-execute model nodes against a new model
@@ -322,6 +323,29 @@ flowd_register_model(flowd_runtime *rt,
     return 0;
 }
 
+/* Remember `trace_dir` as the handle's trace root. Returns 0, or 150
+ * on a NULL runtime or allocation failure. NULL or "" clears it. */
+static int
+remember_trace_dir(flowd_runtime *rt, const char *trace_dir)
+{
+    if (rt == NULL) return 150;
+    char *copy = NULL;
+    if (trace_dir != NULL && trace_dir[0] != '\0') {
+        if (rt->trace_dir && strcmp(rt->trace_dir, trace_dir) == 0) return 0;
+        copy = strdup(trace_dir);
+        if (copy == NULL) return 150;
+    }
+    free(rt->trace_dir);
+    rt->trace_dir = copy;
+    return 0;
+}
+
+int
+flowd_set_trace_dir(flowd_runtime *rt, const char *trace_dir)
+{
+    return remember_trace_dir(rt, trace_dir);
+}
+
 /* Forget the previous call's execution id. Every run entry point
  * calls this first, so a call that fails before it opens a trace
  * does not report the id of an earlier one. */
@@ -344,6 +368,11 @@ flowd_run(flowd_runtime *rt,
 
     free(g_last_load_error_json);
     g_last_load_error_json = NULL;
+
+    /* A token this run returns is resolved under this directory. */
+    if (trace_dir != NULL && trace_dir[0] != '\0') {
+        remember_trace_dir(rt, trace_dir);
+    }
 
     DiagStream *diag = diag_create();
     diag_record_only(diag);
@@ -472,6 +501,10 @@ flowd_run_named(flowd_runtime *rt,
         return NULL;
     }
 
+    if (trace_dir != NULL && trace_dir[0] != '\0') {
+        remember_trace_dir(rt, trace_dir);
+    }
+
     DiagStream *diag = diag_create();
     diag_record_only(diag);
     diag_set_max_errors(diag, 0);
@@ -517,36 +550,22 @@ flowd_resume(flowd_runtime *rt,
         return NULL;
     }
 
-    /* Resumption writes a new trace directory; the original suspended
-     * trace is append-only and untouched. The new trace is a sibling
-     * of the original under the same <traces>/<flow>/ parent: we pass
-     * the <traces> root here and let the writer apply its normal
-     * "<root>/<flow>/<exec_id>" layout, so there is no double nesting.
-     * The writer tags the execution id "_resumed" and mints a fresh
-     * six-hex suffix, so resuming the same token twice yields two
-     * distinct directories rather than colliding. The exact ancestor
-     * is also recorded in the manifest's resumed_from field.
+    /* The token names a suspension; it is not a path. It is resolved
+     * under the handle's trace root, which a run on this handle set or
+     * the host set with flowd_set_trace_dir. Nothing the caller passes
+     * is opened as a file.
      *
-     * The token path is
-     *   <traces>/<flow>/<exec_id>/suspensions/<id>.json
-     * so stripping four trailing components yields <traces>. */
-    size_t tlen = strlen(token);
-    char *root = malloc(tlen + 1u);
-    if (!root) {
+     * Resumption writes a new trace directory under the same root, a
+     * sibling of the original under <root>/<flow>/. The writer tags the
+     * execution id "_resumed" and mints a fresh suffix. The exact
+     * ancestor is recorded in the manifest's resumed_from field. */
+    if (rt->trace_dir == NULL) {
         g_last_load_error_json = strdup(
             "{\"severity\":\"error\",\"id\":\"R155\","
-            "\"message\":\"flowd_resume: out of memory\"}");
+            "\"message\":\"flowd_resume: no trace directory to resolve "
+            "the token under; call flowd_set_trace_dir first\"}");
         return NULL;
     }
-    memcpy(root, token, tlen + 1u);
-    for (int i = 0; i < 4; i++) {
-        char *slash = strrchr(root, '/');
-        if (slash) *slash = '\0';
-        else { root[0] = '\0'; break; }
-    }
-    /* If the token was shallower than four components (e.g. a relative
-     * path), root in the CWD rather than at the filesystem root. */
-    const char *root_arg = root[0] ? root : ".";
 
     DiagStream *diag = diag_create();
     diag_record_only(diag);
@@ -555,9 +574,8 @@ flowd_resume(flowd_runtime *rt,
     char *out = NULL;
     char *susp_token = NULL;
     exec_status_t st = flowd_resume_impl(rt, token, decision_json,
-                                         root_arg,
+                                         rt->trace_dir,
                                          &out, &susp_token, diag);
-    free(root);
 
     if (st == EXEC_SUSPENDED) {
         if (suspension_token) *suspension_token = susp_token;
