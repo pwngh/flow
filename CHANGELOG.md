@@ -72,6 +72,7 @@
 - On the paths CI exercises, the playground sends an API key only to `api.anthropic.com` and writes it to no browser storage or URL (`web/check_keys.js`, `web/browser_check.mjs`).
 - Without a key, the playground answers a `model()` call from `examples/recorded/<example>.json` when the tool, model id, output type and arguments match, and labels the answer recorded or synthetic; `scripts/record_examples.mjs` records real answers with a maintainer's key.
 - The playground shows each run's token usage and an estimated cost from a sample price table, summed before one half-even rounding by `@pwngh/money` 0.3.0 (`web/vendor/money.js`, pinned by SHA-256 in `web/vendor/PIN`).
+- The playground opens `flow-session(5)` files and a synthetic HR, Jira and Slack sample: it checks the seal and shows each chain's status, model turns and tool calls (`web/lib/session.js`, checked against Python on `conformance/sessions/hr-assistant.expected.json`).
 
 ### Documentation
 

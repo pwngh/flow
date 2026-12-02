@@ -4,8 +4,9 @@ flowc.wasm
 flowd.js
 flowd.wasm
 
-# Generated from examples/ by build.sh (gen_examples.js)
+# Generated from examples/ and samples/ by build.sh (gen_examples.js)
 examples.js
+sessions.js
 
 # Playwright for browser_check.mjs (installed by CI, not committed)
 node_modules/

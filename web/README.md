@@ -74,6 +74,23 @@ are `SAMPLE_PRICES` in `web/lib/cost.js`: made-up numbers that show the
 arithmetic, not Anthropic's prices. `verify.js` checks the file against its
 pin, runs money's own `selfTest()`, and checks the rounding.
 
+## Recorded session viewer
+
+"Open the sample" shows a synthetic recorded session: an HR, Jira and Slack
+assistant, in Flow's session format (`flow-session(5)`). "Open a file" reads a
+session file from your disk; it stays in the page. The viewer checks the seal,
+derives the chains, and shows each chain's status and reasons, every model
+turn, and every tool call with its result.
+
+`web/lib/session.js` ports Python's reader and chain rules. `verify.js` checks
+that it reports what Python reports for the sample:
+`conformance/sessions/hr-assistant.expected.json`, which
+`scripts/make_session_sample.py` writes with Python's own reader. The hash
+chain needs the key that sealed the file. The sample ships with its synthetic
+key; for your own files the key stays on your machine, so the viewer checks
+everything else and says the chain was not checked. Tool labels come later,
+with the label rules (milestone 2).
+
 ## How it's built
 
 Two WebAssembly modules, because flowc and flowd each define their own

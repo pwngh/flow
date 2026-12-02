@@ -1,0 +1,119 @@
+{
+  "chains": [
+    {
+      "first_n": 1,
+      "model": "claude-sonnet-4-5",
+      "prompt_id": "prompt-1",
+      "reasons": [],
+      "request_class": "main",
+      "rounds": [
+        {
+          "attempts": [],
+          "ok": true,
+          "request_n": 1,
+          "response_n": 2
+        },
+        {
+          "attempts": [],
+          "ok": true,
+          "request_n": 3,
+          "response_n": 4
+        },
+        {
+          "attempts": [],
+          "ok": true,
+          "request_n": 5,
+          "response_n": 6
+        },
+        {
+          "attempts": [],
+          "ok": true,
+          "request_n": 7,
+          "response_n": 8
+        }
+      ],
+      "status": "eligible",
+      "tool_calls": [
+        {
+          "answered": true,
+          "id": "toolu_01",
+          "input": {
+            "id": "E-1042"
+          },
+          "is_error": false,
+          "name": "lookup_employee",
+          "result": "{\"name\": \"Dana Example\", \"team\": \"Design\"}",
+          "round": 0
+        },
+        {
+          "answered": true,
+          "id": "toolu_02",
+          "input": {
+            "project": "IT",
+            "summary": "New laptop for Dana Example"
+          },
+          "is_error": false,
+          "name": "create_jira_issue",
+          "result": "{\"key\": \"IT-7\"}",
+          "round": 1
+        },
+        {
+          "answered": true,
+          "id": "toolu_03",
+          "input": {
+            "channel": "#it-help",
+            "text": "IT-7: new laptop for Dana"
+          },
+          "is_error": true,
+          "name": "post_slack_message",
+          "result": "channel_not_found",
+          "round": 2
+        }
+      ]
+    },
+    {
+      "first_n": 11,
+      "model": "claude-sonnet-4-5",
+      "prompt_id": "prompt-2",
+      "reasons": [
+        "inserted content: text beside the tool results"
+      ],
+      "request_class": "main",
+      "rounds": [
+        {
+          "attempts": [],
+          "ok": true,
+          "request_n": 11,
+          "response_n": 12
+        },
+        {
+          "attempts": [],
+          "ok": true,
+          "request_n": 13,
+          "response_n": 14
+        }
+      ],
+      "status": "ineligible",
+      "tool_calls": [
+        {
+          "answered": true,
+          "id": "toolu_04",
+          "input": {
+            "id": "E-2001"
+          },
+          "is_error": false,
+          "name": "lookup_employee",
+          "result": "{\"name\": \"Sam Example\", \"vacation_days\": 12}",
+          "round": 0
+        }
+      ]
+    }
+  ],
+  "events": 14,
+  "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "reasons": [],
+  "side": [
+    9
+  ],
+  "status": "sealed"
+}

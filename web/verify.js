@@ -216,5 +216,30 @@ function check(label, got, want) {
   check('a model without prices makes the cost unknown',
         estimateCost([{ model: 'x', usage: { input_tokens: 1 } }], table, money).known, false);
 
+  /* The session viewer (web/lib/session.js) reads the synthetic sample the way
+   * Python's reader and chain derivation do: the same status, chains, rounds,
+   * tool calls with their results, and side requests as
+   * conformance/sessions/hr-assistant.expected.json, written by Python
+   * (scripts/make_session_sample.py). A lost event breaks the seal. */
+  const Session = require('./lib/session.js');
+  check('web/sessions.js matches web/samples/ (run web/build.sh)',
+        fs.readFileSync(path.join(__dirname, 'sessions.js'), 'utf8') ===
+          require('./gen_examples.js').generateSessions(), true);
+  const exp = JSON.parse(fs.readFileSync(path.join(ROOT, 'conformance/sessions/hr-assistant.expected.json'), 'utf8'));
+  const sample = require('./sessions.js')['hr-assistant'];
+  check('the sample is sealed with the key the expected file names', sample.key_hex, exp.key_hex);
+  const sess = await Session.readSession(sample.text, Session.fromHex(sample.key_hex));
+  const der = Session.derive(sess);
+  const got = { key_hex: exp.key_hex, status: sess.status, reasons: sess.reasons, events: sess.events.length, side: der.side,
+    chains: der.chains.map(c => ({ first_n: c.first_n, prompt_id: c.prompt_id, request_class: c.request_class,
+      model: c.model, status: c.status, reasons: c.reasons,
+      rounds: c.rounds.map(r => ({ request_n: r.request_n, response_n: r.response_n, ok: r.ok, attempts: r.attempts })),
+      tool_calls: c.tool_calls.map(t => ({ id: t.id, name: t.name, input: t.input, round: t.round,
+        answered: t.answered, result: t.result, is_error: t.is_error })) })) };
+  check('session sample: reader and chains match Python', Session.canon(got) === Session.canon(exp), true);
+  const dropped = sample.text.split('\n').filter(l => !/"n":3,/.test(l) || !l.includes('"t":"event"')).join('\n');
+  check('session sample: a lost interior event makes it invalid',
+        (await Session.readSession(dropped, Session.fromHex(sample.key_hex))).status, 'invalid');
+
   process.exit(fails ? 1 : 0);
 })();
