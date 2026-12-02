@@ -53,6 +53,7 @@ struct mock_server {
     char           *response;       /* heap-owned */
     mock_capture_t  capture;        /* heap-owned fields */
     int             ready_pipe[2];  /* signals "thread is listening" */
+    int             joined;         /* worker thread already joined */
 };
 
 static char *
@@ -205,10 +206,18 @@ mock_server_captured(mock_server_t *m)
 }
 
 void
+mock_server_wait(mock_server_t *m)
+{
+    if (!m || m->joined) return;
+    pthread_join(m->thread, NULL);
+    m->joined = 1;
+}
+
+void
 mock_server_stop(mock_server_t *m)
 {
     if (!m) return;
-    pthread_join(m->thread, NULL);
+    mock_server_wait(m);
     close(m->listen_fd);
     close(m->ready_pipe[0]);
     close(m->ready_pipe[1]);

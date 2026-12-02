@@ -25,8 +25,8 @@ the runtime's own format before it is used to build a path. A suspension token
 is the runtime's own opaque id: the runtime checks it and resolves it under its
 trace root, so the server passes it through and never builds a path from it.
 
-Needs the ``mcp`` SDK, 2.x (``pip install "flowd[mcp]"``). ``flow_tools`` and
-``flow_effects`` are pure and need only the IR.
+Needs the ``mcp`` SDK, 2.1 or newer (``pip install "flowd[mcp]"``).
+``flow_tools`` and ``flow_effects`` are pure and need only the IR.
 """
 
 from __future__ import annotations

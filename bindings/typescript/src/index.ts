@@ -424,7 +424,9 @@ export class Runtime {
    * The execution id of the record the most recent `run`, `resume` or
    * `replay` wrote, or null if that call wrote no trace. The record is
    * `<traceDir>/<flow>/<executionId>`. A suspended or failed run reports its
-   * record too; a resume reports the new one.
+   * record too; a resume reports the new one. A call this binding refuses
+   * before it reaches the runtime, such as `replay` without `flow` on a
+   * runtime with several flows, leaves the value unchanged.
    */
   get lastExecutionId(): string | null {
     this.checkOpen();

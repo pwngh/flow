@@ -7,6 +7,8 @@ compiled extension ``flowd._flowd`` — no shared ``libflowd`` and no
     python -m flowd._cffi_build
 
 or let ``pip install`` drive it via ``cffi_modules`` (see setup.py).
+Both paths leave exactly one built extension in the package directory
+(see flowd/_native_files.py).
 
 Paths default to the monorepo layout (``../../flowd`` relative to
 this file) and are overridable for out-of-tree builds:
@@ -156,5 +158,20 @@ ffibuilder.set_source(
 )
 
 
+def build_in_place(package_parent=os.path.dirname(_HERE)):
+    """Compile into the package directory and leave that one extension there.
+
+    This path writes an interpreter-tagged file, which Python prefers over the
+    ``_flowd.abi3.so`` that ``pip install`` writes. Any other variant is
+    removed so an older build cannot be imported by mistake.
+    """
+    from flowd._native_files import remove_stale
+
+    built = ffibuilder.compile(tmpdir=package_parent, verbose=True)
+    for path in remove_stale(keep=built):
+        print(f"removed stale extension {path}")
+    return built
+
+
 if __name__ == "__main__":
-    ffibuilder.compile(verbose=True)
+    build_in_place()

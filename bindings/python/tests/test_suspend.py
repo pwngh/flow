@@ -150,3 +150,22 @@ def test_resume_opens_no_path_the_caller_supplies(tmp_path, ir):
     # Nothing was resumed, and nothing was written outside the trace root.
     assert [p.name for p in (traces / "gate").iterdir()] == [execution]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["outside.json", "traces"]
+
+
+def test_resume_with_a_redacted_model_step_before_the_gate(tmp_path, ir):
+    Gate = load_ir(ir("gate_model"))
+
+    class Impl(Gate):
+        def summarize(self, text):
+            return "summary of " + text
+
+        def await_human_approval(self, prompt):
+            return None
+
+    with Runtime(Impl(), trace_dir=str(tmp_path)) as rt:
+        rt.set_redactor(lambda data: data.replace(b"sk-secret", b"[REDACTED]"))
+        susp = rt.run("key sk-secret")
+        # The model step's recorded input differs from what resume
+        # re-derives, because the redactor rewrote it. Resume restores
+        # the step anyway, as same-model replay does.
+        assert susp.resume({"approver": "ops", "ok": True}) is True

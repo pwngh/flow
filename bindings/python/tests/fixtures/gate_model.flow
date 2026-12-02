@@ -1,0 +1,12 @@
+type Approval = { approver: string, ok: bool }
+
+tool summarize(text: string) -> string
+  effect model("sum-v1")
+tool await_human_approval(prompt: string) -> Approval
+  effect mutation
+
+flow gate_model(string) -> bool {
+  s = summarize(it)
+  a = await_human_approval(s)
+  a.ok
+}

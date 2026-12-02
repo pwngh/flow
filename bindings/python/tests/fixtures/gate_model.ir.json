@@ -1,0 +1,85 @@
+{
+  "ir_version": "1.0",
+  "compiled_at": "2026-12-02T05:01:45Z",
+  "source_file": "bindings/python/tests/fixtures/gate_model.flow",
+  "types": [
+    {
+      "name": "Approval",
+      "kind": "record",
+      "fields": [
+        {"name": "approver", "type": "string"},
+        {"name": "ok", "type": "bool"}
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "summarize",
+      "input": [
+        {"name": "text", "type": "string"}
+      ],
+      "output": "string",
+      "effect": {
+        "level": "model",
+        "model": "sum-v1"
+      }
+    },
+    {
+      "name": "await_human_approval",
+      "input": [
+        {"name": "prompt", "type": "string"}
+      ],
+      "output": "Approval",
+      "effect": {
+        "level": "mutation"
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "gate_model",
+      "params": [
+        {"name": "it", "type": "string", "implicit": true}
+      ],
+      "output": "bool",
+      "bindings": [
+        {
+          "name": "s",
+          "expr": {
+            "kind": "call",
+            "tool": "summarize",
+            "args": [
+              {
+                "field": "text",
+                "value": {
+                  "kind": "path",
+                  "segments": ["it"]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "a",
+          "expr": {
+            "kind": "call",
+            "tool": "await_human_approval",
+            "args": [
+              {
+                "field": "prompt",
+                "value": {
+                  "kind": "path",
+                  "segments": ["s"]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "return": {
+        "kind": "path",
+        "segments": ["a", "ok"]
+      }
+    }
+  ]
+}
