@@ -125,6 +125,12 @@ def _view(args: argparse.Namespace) -> int:
     return run(args.port)
 
 
+def _replay(args: argparse.Namespace) -> int:
+    from .replay.command import main as replay_main
+
+    return replay_main(args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flow",
@@ -174,6 +180,16 @@ def build_parser() -> argparse.ArgumentParser:
     view = commands.add_parser("view", help=summary, description=summary)
     view.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: a free one)")
     view.set_defaults(func=_view)
+
+    summary = "Replay recorded sessions on a candidate model or prompt, on recorded tool results only."
+    rep = commands.add_parser("replay", help=summary, description=summary)
+    rep.add_argument("sessions", nargs="+", help="session files, or folders of them")
+    which = rep.add_mutually_exclusive_group(required=True)
+    which.add_argument("--model", help="the candidate model")
+    which.add_argument("--system-prompt", help="a file holding the candidate system prompt")
+    rep.add_argument("--caps", required=True, help="a JSON file: model_calls, max_tokens, input_tokens")
+    rep.add_argument("--json", action="store_true", help="print JSON")
+    rep.set_defaults(func=_replay)
     return parser
 
 
