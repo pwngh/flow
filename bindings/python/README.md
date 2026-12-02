@@ -313,6 +313,12 @@ linkable (macOS defaults to Homebrew `openssl@3` / `curl`; override with
 `FLOWD_OPENSSL_LIBDIR` / `FLOWD_CURL_LIBDIR`). This is cffi API/static mode, so
 `cffi 1.16+` is both a build and a runtime dependency.
 
+A checkout holds one built extension. `pip install -e .` writes
+`flowd/_flowd.abi3.so` and `python -m flowd._cffi_build` writes an
+interpreter-tagged `flowd/_flowd.*.so`, which Python would import first. Each
+build removes the other's file, and the test suite refuses to start if it
+finds more than one.
+
 ## Notes & caveats
 
 - **Synthesis checks names, not signatures.** `abc` enforces that every tool
