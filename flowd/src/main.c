@@ -1,9 +1,10 @@
 /*
  * main.c — command-line entry point for the Flow runtime.
  *
- * The standalone flowd binary exposes three subcommands: `run`
+ * The standalone flowd binary exposes these subcommands: `run`
  * (execute a flow from a compiled IR against type-directed stub tools,
- * writing a full trace), `replay` (strict-compare two trace dirs and
+ * writing a full trace), `trace` (print a readable view of one
+ * recorded run), `replay` (strict-compare two trace dirs and
  * exit non-zero on any divergence), and `diff` (report per-node
  * differences between two traces). Note that `replay` here only
  * compares existing traces; re-executing a recorded run against a new
@@ -43,6 +44,7 @@ print_help(void)
         "\n"
         "subcommands:\n"
         "  run           execute a flow from a compiled IR and write a trace\n"
+        "  trace         print a readable view of one recorded run\n"
         "  replay        strict-compare two trace dirs (exit 1 on any divergence)\n"
         "  diff          compare two traces and report per-node differences\n"
         "\n"
@@ -55,6 +57,13 @@ print_help(void)
         "      --trace-dir trace root (default: ./traces)\n"
         "      The flow's own logic runs for real; only the tools are stubbed.\n"
         "      For real tool behavior, link libflowd and register your own.\n"
+        "\n"
+        "trace:\n"
+        "  flowd trace <trace_dir> [--json]\n"
+        "      Prints the flow, execution id, status, elapsed time and the\n"
+        "      token and cost totals, then every step with its kind, effect\n"
+        "      level, tool or model, inputs and output.\n"
+        "      --json      print the manifest and node records as JSON\n"
         "\n"
         "replay / diff:\n"
         "  flowd replay <trace_a> <trace_b>   strict compare; exit 1 on divergence\n"
@@ -155,6 +164,180 @@ cmd_run(int argc, char **argv)
 
     free(input);
     flowd_destroy(rt);
+    diag_destroy(diag);
+    return rc;
+}
+
+/* `trace` subcommand: print one recorded run. Everything printed comes
+ * from the trace directory through the trace reader, so the same trace
+ * always prints the same bytes. */
+
+/* Longest value printed in the text view. Longer values are cut and
+ * marked with their full size; --json always prints them whole. */
+#define TRACE_VALUE_MAX 200u
+
+static const char *
+json_str(const cJSON *obj, const char *key, const char *dflt)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsString(v) ? cJSON_GetStringValue(v) : dflt;
+}
+
+static double
+json_num(const cJSON *obj, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsNumber(v) ? v->valuedouble : 0.0;
+}
+
+/* Print one "    label  value" line. A NULL value prints as a marker.
+ * A long value is cut on a UTF-8 character boundary. */
+static void
+print_value_line(const char *label, const char *value)
+{
+    if (value == NULL) {
+        printf("    %-7s (not recorded)\n", label);
+        return;
+    }
+    size_t len = strlen(value);
+    if (len <= TRACE_VALUE_MAX) {
+        printf("    %-7s %s\n", label, value);
+        return;
+    }
+    size_t cut = TRACE_VALUE_MAX;
+    while (cut > 0 && ((unsigned char)value[cut] & 0xC0u) == 0x80u) cut--;
+    printf("    %-7s %.*s ... (%zu bytes)\n", label, (int)cut, value, len);
+}
+
+/* The header line of one step: id, kind, effect level, then the tool,
+ * model or subflow the step called, and its elapsed time. */
+static void
+print_step_header(const char *id, const cJSON *node)
+{
+    printf("%s  %s  %s", id,
+           json_str(node, "node_kind", "?"),
+           json_str(node, "effect_level", "?"));
+    const char *tool     = json_str(node, "tool", NULL);
+    const char *model    = json_str(node, "model", NULL);
+    const char *provider = json_str(node, "provider", NULL);
+    const char *callee   = json_str(node, "callee_flow", NULL);
+    if (tool)     printf("  tool %s", tool);
+    if (model)    printf("  model %s", model);
+    if (provider) printf(" (%s)", provider);
+    if (callee)   printf("  flow %s", callee);
+    printf("  %.0f ms\n", json_num(node, "elapsed_ms"));
+}
+
+static void
+print_step(const trace_reader_t *r, const char *id, const cJSON *node)
+{
+    print_step_header(id, node);
+
+    const cJSON *invs = cJSON_GetObjectItemCaseSensitive(node, "invocations");
+    int n_inv = cJSON_IsArray(invs) ? cJSON_GetArraySize(invs) : 0;
+    for (int i = 0; i < n_inv; i++) {
+        const cJSON *inv = cJSON_GetArrayItem(invs, i);
+        if (n_inv > 1) printf("    [%d]\n", i);
+        /* The input and output nodes record no inputs. */
+        if (cJSON_GetObjectItemCaseSensitive(inv, "inputs") != NULL) {
+            char *in = trace_reader_invocation_inputs(r, id, (size_t)i);
+            print_value_line("inputs", in);
+            free(in);
+        }
+        char *out = trace_reader_invocation_output(r, id, (size_t)i);
+        print_value_line("output", out);
+        free(out);
+    }
+
+    if (cJSON_GetObjectItemCaseSensitive(node, "tokens_in") != NULL) {
+        printf("    %-7s %.0f in, %.0f out, %.4f cents\n", "tokens",
+               json_num(node, "tokens_in"), json_num(node, "tokens_out"),
+               json_num(node, "cost_cents"));
+    }
+    const cJSON *rep = cJSON_GetObjectItemCaseSensitive(node, "replay_of");
+    if (cJSON_IsObject(rep)) {
+        printf("    %-7s %s\n", "replay", json_str(rep, "mode", "?"));
+    }
+    const cJSON *err = cJSON_GetObjectItemCaseSensitive(node, "errors");
+    if (cJSON_IsObject(err)) {
+        printf("    %-7s %s\n", "error", json_str(err, "message", "?"));
+    }
+}
+
+static int
+cmd_trace(int argc, char **argv)
+{
+    const char *dir = NULL;
+    bool json = false;
+
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--json") == 0) {
+            json = true;
+        } else if (argv[i][0] != '-' && dir == NULL) {
+            dir = argv[i];
+        } else {
+            fprintf(stderr, "flowd trace: unexpected argument '%s'\n",
+                    argv[i]);
+            return 2;
+        }
+    }
+    if (dir == NULL) {
+        fputs("flowd: trace <trace_dir> [--json]\n", stderr);
+        return 2;
+    }
+
+    DiagStream *diag = diag_create();
+    diag_attach_stderr(diag);
+    trace_reader_t *r = trace_reader_open(dir, "flowd-cli", diag);
+    if (r == NULL) { diag_destroy(diag); return 2; }
+
+    /* Load every node record before printing, so a trace with a missing
+     * record fails cleanly instead of printing half a view. */
+    const cJSON *manifest = trace_reader_manifest(r);
+    size_t n = trace_reader_node_count(r);
+    cJSON *nodes = cJSON_CreateArray();
+    int rc = 0;
+    for (size_t i = 0; i < n && rc == 0; i++) {
+        char nid[24]; snprintf(nid, sizeof nid, "n%zu", i);
+        cJSON *node = trace_reader_node(r, nid);
+        if (node == NULL) {
+            fprintf(stderr, "flowd trace: %s: cannot read nodes/%s.json "
+                            "(manifest lists %zu nodes)\n", dir, nid, n);
+            rc = 2;
+        } else {
+            cJSON_AddItemToArray(nodes, node);
+        }
+    }
+
+    if (rc == 0 && json) {
+        cJSON *doc = cJSON_CreateObject();
+        cJSON_AddItemToObject(doc, "manifest", cJSON_Duplicate(manifest, 1));
+        cJSON_AddItemToObject(doc, "nodes", nodes);
+        nodes = NULL;
+        char *text = cJSON_Print(doc);
+        if (text) printf("%s\n", text);
+        free(text);
+        cJSON_Delete(doc);
+    } else if (rc == 0) {
+        const cJSON *budget =
+            cJSON_GetObjectItemCaseSensitive(manifest, "budget_summary");
+        printf("flow       %s\n", json_str(manifest, "flow", "?"));
+        printf("execution  %s\n", json_str(manifest, "execution_id", "?"));
+        printf("status     %s\n", json_str(manifest, "status", "?"));
+        printf("elapsed    %.0f ms\n", json_num(manifest, "elapsed_ms"));
+        printf("tokens     %.0f in, %.0f out\n",
+               json_num(budget, "tokens_in"), json_num(budget, "tokens_out"));
+        printf("cost       %.4f cents\n", json_num(budget, "cost_cents"));
+        printf("steps      %zu\n", n);
+        for (size_t i = 0; i < n; i++) {
+            char nid[24]; snprintf(nid, sizeof nid, "n%zu", i);
+            putchar('\n');
+            print_step(r, nid, cJSON_GetArrayItem(nodes, (int)i));
+        }
+    }
+
+    cJSON_Delete(nodes);
+    trace_reader_close(r);
     diag_destroy(diag);
     return rc;
 }
@@ -367,6 +550,9 @@ main(int argc, char **argv)
     }
     if (strcmp(argv[1], "run") == 0) {
         return cmd_run(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "trace") == 0) {
+        return cmd_trace(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "replay") == 0) {
         return cmd_replay(argc - 2, argv + 2);
