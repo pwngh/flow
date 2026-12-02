@@ -359,6 +359,13 @@ char *flowd_run_named(flowd_runtime *rt,
  * success (caller frees), or NULL on error. Inspect
  * flowd_last_error_json for the cause.
  *
+ * A suspension node in the record is restored with its recorded
+ * decision, so the record of a resumed run replays like any other. A
+ * record whose status is "suspended" has no decision and no output;
+ * replaying it fails with R158. Resume it, then replay the resumed
+ * record. new_trace_dir must be a directory the runtime can write:
+ * replay restores nodes through the trace it writes.
+ *
  * Every node in the new trace carries a `replay_of` cross-reference
  * pointing at the corresponding node in the original: nodes restored
  * from the original record it with reason "restored_from_trace", and
@@ -382,8 +389,10 @@ char *flowd_replay(flowd_runtime *rt,
  * node, the nodes restored up to (and including) the suspended
  * await point, and the synthesized output node. Nodes that run live
  * after the suspension point carry NO `replay_of` (unlike replay,
- * where every node is linked). The original suspended trace is
- * unchanged — its manifest stays
+ * where every node is linked). Steps before the suspension are not
+ * run again: a mutation is not repeated, and a failure that try/else
+ * caught is restored as the same failure. The original suspended
+ * trace is unchanged — its manifest stays
  * "suspended" forever: the trace store is append-only, so history
  * is extended (a new sibling trace), never edited in place.
  *

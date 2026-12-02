@@ -164,6 +164,10 @@ exec_status_t flowd_run_impl(flowd_runtime *rt,
  *   - re-invokes against `new_model_id` with the deterministic
  *     re-computed input (model-versioned replay).
  *
+ * A record whose status is "suspended" is refused with R158: it has
+ * no decision and no output. In any other record a suspension node is
+ * restored with its recorded decision.
+ *
  * Non-model nodes are NOT re-executed — they too are restored from
  * the recorded trace. Pure/deterministic nodes are restored for
  * fidelity; mutation (EFFECT_MUTATION) nodes MUST be restored because
@@ -191,13 +195,14 @@ exec_status_t flowd_replay_impl(flowd_runtime *rt,
  * Resumption is a separate execution. The runtime loads the
  * suspension record at `suspension_token` (the path to
  * suspensions/<id>.json the suspended run wrote), re-executes the
- * flow against the recorded input, restores prior nodes from the
- * original trace via replay, and at the suspended node injects
- * `decision_json` as the output instead of suspending again.
+ * flow against the recorded input, restores the nodes that ran before
+ * the suspended one from the original trace, injects `decision_json`
+ * as the suspended node's output, and runs every later node live.
  *
- * The new trace lands at `new_trace_dir`. Every node carries a
- * `replay_of` cross-reference to its counterpart in the original,
- * and the manifest carries `resumed_from` pointing at the original.
+ * The new trace lands at `new_trace_dir`. The restored nodes and the
+ * suspended node carry a `replay_of` cross-reference to their
+ * counterpart in the original; nodes that ran live do not. The
+ * manifest carries `resumed_from` pointing at the original.
  * The original suspended trace is never touched — traces are
  * append-only, so resume always forks a new directory rather than
  * extending the suspended one.

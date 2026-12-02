@@ -268,6 +268,12 @@ char *trace_reader_invocation_inputs(const trace_reader_t *r,
                                      const char *node_id,
                                      size_t invocation_idx);
 
+/* The error a node recorded (`errors.message`), as a heap-allocated
+ * string the caller frees. NULL if the node succeeded or has no
+ * record. Resume uses it to repeat a failure a try/else caught before
+ * the suspension, without calling the tool again. */
+char *trace_reader_node_error(const trace_reader_t *r, const char *node_id);
+
 /* Iterate node IDs in execution order (the manifest's node_count
  * gives the bound; ids are n0, n1, n2, ...). */
 size_t trace_reader_node_count(const trace_reader_t *r);

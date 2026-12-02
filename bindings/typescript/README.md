@@ -151,8 +151,9 @@ if (out instanceof Suspension) {
 ```
 
 Resume is a *separate* execution: it writes a new trace linked via `resumed_from`
-while the suspended trace stays `suspended`, untouched. v1 ships one suspending
-tool, the built-in `await_human_approval`.
+while the suspended trace stays `suspended`, untouched. Steps before the gate
+are restored from that trace, so a mutation is not repeated; steps after it run
+live. v1 ships one suspending tool, the built-in `await_human_approval`.
 
 Across processes — a webhook, a scheduler — resume from a fresh `Runtime` built on
 the same IR with `rt.resume(token, decision)` (`Suspension.resume` is the in-process
