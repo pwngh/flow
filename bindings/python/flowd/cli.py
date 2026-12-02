@@ -133,7 +133,7 @@ def _sessions(args: argparse.Namespace) -> int:
 def _view(args: argparse.Namespace) -> int:
     from .viewer.server import run
 
-    return run(args.port)
+    return run(args.port, args.prices)
 
 
 def _replay(args: argparse.Namespace) -> int:
@@ -198,6 +198,8 @@ def build_parser() -> argparse.ArgumentParser:
     summary = "Show recorded sessions in the browser, on this machine only."
     view = commands.add_parser("view", help=summary, description=summary)
     view.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: a free one)")
+    view.add_argument("--prices", metavar="FILE",
+                      help="price table for cost estimates (default: $FLOW_HOME/prices.json if present)")
     view.set_defaults(func=_view)
 
     summary = "Replay recorded sessions on a candidate model or prompt, on recorded tool results only."
