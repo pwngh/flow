@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from flowd import Runtime, load_ir, open_trace
+from flowd import Runtime, diff_traces, load_ir, open_trace
 
 
 def _ir(name):
@@ -72,3 +72,21 @@ def test_argument_shaped_like_a_value_reference_reads_back_unchanged(tmp_path):
     call = next(n for n in t.nodes if n.node_kind == "tool_call")
     assert call.invocations[0].inputs == {"ref": {"hash": "sha256:not-a-stored-value"}}
     assert t.input == {"hash": "sha256:not-a-stored-value"}
+
+
+def _snapshot(directory):
+    root = Path(directory)
+    return {str(p.relative_to(root)): p.read_bytes()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_open_trace_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("FLOWD_AUDIT_LOG", raising=False)
+    run = run_score(tmp_path / "a")
+    before = _snapshot(run)
+    open_trace(run)
+    with Runtime.open(_ir("score"), trace_dir=str(tmp_path / "b")) as rt:
+        rt.replay(run, str(tmp_path / "b"))
+    replayed = glob.glob(str(tmp_path / "b" / "score" / "exec_*"))[0]
+    diff_traces(run, replayed)
+    assert _snapshot(run) == before

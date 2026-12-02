@@ -28,6 +28,9 @@
  * replay tests pin it.
  */
 
+/* realpath(3) is declared only for XSI in glibc; 700 includes POSIX 2008. */
+#define _XOPEN_SOURCE 700
+
 #include "trace.h"
 
 #include <errno.h>
@@ -1061,9 +1064,8 @@ trace_reader_open(const char *trace_dir, const char *caller_id,
     r->execution_id = strdup(cJSON_IsString(eid)
         ? cJSON_GetStringValue(eid) : "");
 
-    /* Audit log: trace_read covers the session's manifest+node
-     * access. value_read fires separately per trace_reader_value
-     * fetch from the content store. */
+    /* Opt-in audit (FLOWD_AUDIT_LOG): trace_read covers the manifest
+     * and node access; value_read fires per trace_reader_value fetch. */
     trace_audit_append(trace_dir, "trace_read",
                        r->caller_id, r->execution_id, "allow");
     return r;
@@ -1228,27 +1230,60 @@ trace_reader_close(trace_reader_t *r)
  * Audit log
  * ==================================================================== */
 
+/* Reads never write to a trace. An audit is opt-in: when
+ * FLOWD_AUDIT_LOG names a file, each read appends one JSON line to it
+ * with a single O_APPEND write. A log that would land inside any trace
+ * (a folder holding manifest.json, or below one) is not written, so a
+ * read of one trace cannot write into another either. The checks run
+ * before the open: a path changed concurrently is not guarded. */
 static int
 trace_audit_append(const char *trace_dir, const char *event,
                    const char *caller, const char *trace_id,
                    const char *decision)
 {
+    const char *log = getenv("FLOWD_AUDIT_LOG");
+    if (!log || !*log) return 0;
     if (!trace_dir || !event || !caller || !trace_id || !decision)
         return -1;
-    size_t plen = strlen(trace_dir) + strlen("/audit.log") + 1u;
-    char *p = malloc(plen);
-    if (!p) return -1;
-    snprintf(p, plen, "%s/audit.log", trace_dir);
-    FILE *fp = fopen(p, "ab");
-    free(p);
-    if (!fp) return -1;
+
+    /* Walk up from the log's resolved folder to the root. */
+    char *log_dir = strdup(log);
+    if (!log_dir) return -1;
+    char *slash = strrchr(log_dir, '/');
+    if (!slash)                strcpy(log_dir, ".");
+    else if (slash == log_dir) slash[1] = '\0';
+    else                       *slash = '\0';
+    char *dir = realpath(log_dir, NULL);
+    free(log_dir);
+    if (!dir) return -1;
+    int inside = 0;
+    for (;;) {
+        size_t dl = strlen(dir);
+        char *m = malloc(dl + sizeof "/manifest.json");
+        if (!m) { inside = 1; break; }
+        snprintf(m, dl + sizeof "/manifest.json", "%s/manifest.json",
+                 dl == 1 ? "" : dir);
+        /* The marker entry itself; any lookup error but "absent"
+         * counts as a trace, so the audit is skipped. */
+        struct stat ms;
+        inside = lstat(m, &ms) == 0 || errno != ENOENT;
+        free(m);
+        char *up = strrchr(dir, '/');
+        if (inside || !up || dl == 1) break;
+        if (up == dir) up[1] = '\0';
+        else           *up = '\0';
+    }
+    free(dir);
+    if (inside) return -1;
+
     char ts[32]; rfc3339_now(ts);
     char e_caller[256], e_event[64], e_trace[64], e_dec[32];
     jstr_escape(e_caller, sizeof e_caller, caller);
     jstr_escape(e_event,  sizeof e_event,  event);
     jstr_escape(e_trace,  sizeof e_trace,  trace_id);
     jstr_escape(e_dec,    sizeof e_dec,    decision);
-    fprintf(fp,
+    char line[640];
+    int n = snprintf(line, sizeof line,
         "{\"timestamp\":\"%s\","
         "\"event\":\"%s\","
         "\"caller\":\"%s\","
@@ -1256,6 +1291,23 @@ trace_audit_append(const char *trace_dir, const char *event,
         "\"decision\":\"%s\","
         "\"duration_ms\":%u}\n",
         ts, e_event, e_caller, e_trace, e_dec, 0u);
-    fclose(fp);
-    return 0;
+    if (n < 0 || (size_t)n >= sizeof line) return -1;
+
+    /* Never write through a symlink at the log path into a trace. */
+    struct stat st;
+    if (lstat(log, &st) == 0 && S_ISLNK(st.st_mode)) return -1;
+    int flags = O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK;
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    int fd = open(log, flags, 0600);
+    if (fd < 0) return -1;
+    /* Only a regular file, and never a hard link to a file in a trace. */
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink > 1) {
+        close(fd);
+        return -1;
+    }
+    ssize_t w = write(fd, line, (size_t)n);
+    close(fd);
+    return w == (ssize_t)n ? 0 : -1;
 }

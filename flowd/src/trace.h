@@ -10,9 +10,9 @@
  *     nodes/<node_id>.json
  *     values/<sha256>.json     (for values above inline threshold)
  *
- * (audit.log is NOT an execution output: the writer never creates it.
- * It is appended lazily by the reader on open/value-read, so an
- * execution that is never read produces no audit.log.)
+ * Reading a trace never writes to it. An audit of reads is opt-in:
+ * FLOWD_AUDIT_LOG names a file outside the trace, and each reader open
+ * and value read appends one JSON line there.
  *
  * The writer is opened at flow start, accumulates per-node records in
  * memory as nodes complete, and writes them all out at flow end. The
@@ -30,7 +30,8 @@
  *     external world, which is what audit and replay care about.
  *   - Single-invocation tool/model nodes for v1 (per-row
  *     invocations for pipeline-driven calls are a follow-up).
- *   - Audit log appends on every reader open (`trace_read` event).
+ *   - With FLOWD_AUDIT_LOG set, every reader open appends a
+ *     `trace_read` record to that file.
  *   - The writer is not thread-safe; flowd_run is non-reentrant
  *     per the documented contract.
  */
@@ -227,9 +228,8 @@ void trace_writer_close(trace_writer_t *w);
 /* ====================================================================
  * Reader
  *
- * Loads an existing trace directory. The reader appends a
- * `trace_read` audit log entry on open, satisfying the access-
- * record requirement for the entry-event class.
+ * Loads an existing trace directory without writing to it. With
+ * FLOWD_AUDIT_LOG set, open appends a `trace_read` record to that file.
  * ==================================================================== */
 
 typedef struct trace_reader trace_reader_t;
@@ -246,7 +246,8 @@ const cJSON *trace_reader_manifest(const trace_reader_t *r);
 cJSON *trace_reader_node(const trace_reader_t *r, const char *node_id);
 
 /* Fetch a value from the content-addressed store by its full
- * `sha256:HEX` hash. Appends a `value_read` audit entry.
+ * `sha256:HEX` hash. With FLOWD_AUDIT_LOG set, appends a `value_read`
+ * record to that file.
  * Returns a freshly-parsed cJSON tree; caller frees with
  * cJSON_Delete. Returns NULL if the value file is missing. */
 cJSON *trace_reader_value(const trace_reader_t *r, const char *hash);

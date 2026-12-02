@@ -86,7 +86,28 @@ jobs:
               flowd/flowd run "/tmp/$n.a.json" --trace-dir "/tmp/$n.t1"
             SOURCE_DATE_EPOCH=0 FLOWD_EXECUTION_ID_SUFFIX=abcdef \
               flowd/flowd run "/tmp/$n.a.json" --trace-dir "/tmp/$n.t2"
-            diff -r -x audit.log "/tmp/$n.t1" "/tmp/$n.t2"
+            diff -r "/tmp/$n.t1" "/tmp/$n.t2"
+          done
+      - name: A read changes 0 bytes of a trace
+        run: |
+          set -eu
+          snap() { (cd "$1" && find . -type f | LC_ALL=C sort | xargs shasum -a 256); }
+          for f in examples/*.flow; do
+            n=$(basename "$f" .flow)
+            run=$(find "/tmp/$n.t1" -name manifest.json -exec dirname {} \; | head -n 1)
+            other=$(find "/tmp/$n.t2" -name manifest.json -exec dirname {} \; | head -n 1)
+            snap "$run" > "/tmp/$n.before"
+            snap "$other" > "/tmp/$n.other.before"
+            flowd/flowd trace "$run" > /dev/null
+            flowd/flowd trace "$run" --json > /dev/null
+            flowd/flowd diff "$run" "$other" > /dev/null
+            flowd/flowd replay "$run" "$other" > /dev/null
+            rm -rf "/tmp/$n.rerun"
+            flowd/flowd rerun "/tmp/$n.a.json" "$run" --trace-dir "/tmp/$n.rerun" > /dev/null 2>&1
+            snap "$run" > "/tmp/$n.after"
+            snap "$other" > "/tmp/$n.other.after"
+            diff "/tmp/$n.before" "/tmp/$n.after"
+            diff "/tmp/$n.other.before" "/tmp/$n.other.after"
           done
 
   docs:
