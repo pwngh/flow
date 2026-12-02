@@ -70,7 +70,8 @@ gh release edit v0.1.0 --title "v0.1.0 - <summary>"
 | `flowd-0.1.0.tgz` | `npm pack` of the TypeScript binding |
 | `SHA256SUMS` | a checksum for each file above |
 
-The two wheels and the source distribution are also uploaded to PyPI.
+The two wheels and the source distribution are also uploaded to PyPI, once
+the GitHub release exists.
 
 Before it attaches anything, the workflow:
 
@@ -123,10 +124,10 @@ The distribution is `pwngh-flow`; the import name is `flowd`. The `flowd`
 project on PyPI is an unrelated package.
 
 Uploads use trusted publishing, so no token is stored. The `publish-pypi`
-job runs only on a pushed `v*` tag, after every build passed, in the
-`pypi` environment with `id-token: write`. On pypi.org the project has a
-trusted publisher with these values, which must stay in step with the
-workflow:
+job runs only on a pushed `v*` tag, after the GitHub release is created,
+in the `pypi` environment with `id-token: write`. On pypi.org the project
+has a trusted publisher with these values, which must stay in step with
+the workflow:
 
 | Field | Value |
 |------|-------|
@@ -140,5 +141,7 @@ workflow:
 The TypeScript binding is not published. `bindings/typescript/package.json`
 says `"private": true`, so `npm publish` refuses it. The name `flowd` on
 npm belongs to another project. If the binding is ever published,
-`@pwngh/flowd` is free; set that name, remove `"private"`, and publish the
-`flowd-<version>.tgz` from the release with `npm publish --access public`.
+`@pwngh/flowd` is free. To publish it, set that name and remove `"private"`
+in a checkout of the release tag, then run `npm publish --access public` in
+`bindings/typescript`. The tarball attached to a release still carries
+`"private": true`, so it cannot be published as is.
