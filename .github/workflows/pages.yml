@@ -45,7 +45,7 @@ jobs:
           mkdir -p _site/lib _site/vendor
           cp web/lib/*.js _site/lib/
           cp web/vendor/money.js web/vendor/LICENSE.md _site/vendor/
-          cp web/index.html web/examples.js \
+          cp web/index.html web/examples.js web/sessions.js \
              web/flowc.js web/flowc.wasm \
              web/flowd.js web/flowd.wasm \
              _site/

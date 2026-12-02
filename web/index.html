@@ -138,6 +138,15 @@
   .tool-card.unused { opacity:.5; }
   .tool-note { color:var(--mut); font:11px/1.4 ui-monospace, monospace; margin-bottom:6px; }
   .rec-note { white-space:pre-wrap; margin:8px 0 0; }
+  .sess { padding:0 16px 16px; }
+  .sess h2 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .sess h2 .sp { flex:1; }
+  .sess label.tb { cursor:pointer; }
+  .s-sum { font:12px/1.5 ui-monospace, monospace; margin:8px 0; overflow-wrap:anywhere; }
+  .s-chain { border-top:1px solid var(--line); padding:8px 0; }
+  .s-turn { margin:6px 0 6px 12px; font:12px/1.5 ui-monospace, monospace; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .s-call { margin-left:12px; color:var(--mut); }
+  .s-ok { color:var(--ok); } .s-bad { color:var(--err); }
   .rec-note:empty { display:none; }
   .tool-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap;
                font:12px/1.3 ui-monospace, monospace; margin-bottom:6px; }
@@ -252,6 +261,16 @@
   </div>
 </main>
 
+<section class="sess" aria-label="recorded session viewer">
+  <div class="card"><h2>recorded session<span class="th-note"> &middot; a flow-session file, read in this page; nothing is uploaded</span>
+    <span class="sp"></span>
+    <button id="sessSample" class="tb" type="button" title="a synthetic HR, Jira and Slack assistant session">open the sample</button>
+    <button id="sessOpen" class="tb" type="button" title="read a flow-session .jsonl file from your disk">open a file</button>
+    <input id="sessFile" type="file" accept=".jsonl,application/x-ndjson,text/plain" hidden>
+  </h2>
+    <div id="sessView"><div class="tool-empty">open the synthetic sample, or a session file Flow recorded</div></div></div>
+</section>
+
 <div id="codeModal" class="modal" hidden>
   <div class="modal-box">
     <div class="modal-head">
@@ -273,6 +292,8 @@
 <script src="flowc.js"></script>
 <script src="flowd.js"></script>
 <script src="examples.js"></script>
+<script src="sessions.js"></script>
+<script src="lib/session.js"></script>
 <script src="lib/model.js"></script>
 <script src="lib/recorded.js"></script>
 <script src="lib/cost.js"></script>
@@ -1230,6 +1251,61 @@ function costLine(calls) {
 }
 addEventListener('flowmoney', () => {                /* the module script loads after this one */
   if (lastCostCalls.length && $('costnote').textContent) $('costnote').textContent = costLine(lastCostCalls);
+});
+
+/* ---- recorded session viewer (web/lib/session.js) ---- */
+let sessOpenId = 0;                                 /* only the latest open may draw */
+async function showSession(textPromise, keyHex, label) {
+  const id = ++sessOpenId, view = $('sessView');
+  let s, d = { chains: [], side: [] };
+  try {
+    const text = await textPromise;
+    s = await FlowSession.readSession(text, keyHex ? FlowSession.fromHex(keyHex) : null);
+  } catch (e) { if (id === sessOpenId) view.innerHTML = '<div class="diag-msg">' + esc(e.message) + '</div>'; return; }
+  try { d = FlowSession.derive(s); }
+  catch (e) { s.reasons.push('chains could not be derived: ' + e.message); }
+  if (id !== sessOpenId) return;
+  const str = v => typeof v === 'string' ? v : '?';
+  const h = s.header || {}, cls = st => st === 'sealed' || st === 'eligible' ? 's-ok' : 's-bad';
+  const chainNote = s.chainChecked ? 'hash chain checked with ' + esc(label === 'sample' ? "the sample's synthetic key" : 'the key')
+                                   : 'hash chain not checked: the install key stays on the machine that recorded it';
+  let html = '<div class="s-sum">' + esc(str((h.agent || {}).name)) + ' session ' + esc(str((h.agent || {}).session_id)) +
+    ' &middot; data: ' + esc(str(h.data)) + ' &middot; ' + s.events.length + ' events &middot; <span class="' + cls(s.status) + '">' +
+    esc(s.status) + '</span> (' + chainNote + ')' +
+    (s.reasons.length ? '<br>' + s.reasons.map(esc).join('<br>') : '') +
+    (d.side.length ? '<br>side requests, never joined to a chain: ' + d.side.map(n => 'event ' + (Number.isInteger(n) ? n : '?')).join(', ') : '') + '</div>';
+  const blockText = c => typeof c === 'string' ? c : (Array.isArray(c)
+    ? c.map(b => b && b.type === 'text' ? str(b.text) : '[' + str(b && b.type) + ']').join(' ') : '');
+  try {
+    for (const c of d.chains) {
+      const first = c.rounds[0].body.messages[0] || {};
+      html += '<div class="s-chain"><div class="s-sum">chain from event ' + (Number.isInteger(c.first_n) ? c.first_n : '?') + ' &middot; ' + esc(c.model || '?') +
+        ' &middot; <span class="' + cls(c.status) + '">' + esc(c.status) + '</span>' +
+        (c.reasons.length ? ': ' + c.reasons.map(esc).join('; ') : '') + '</div>' +
+        '<div class="s-turn">user: ' + esc(blockText(first.content)) + '</div>';
+      c.rounds.forEach((r, i) => {
+        const content = (r.answer || {}).content;
+        const said = blockText(Array.isArray(content) ? content.filter(b => b && b.type === 'text') : content);
+        html += '<div class="s-turn">model, round ' + (i + 1) + (r.ok ? '' : ' (did not complete)') + ': ' + esc(said || '(no text)');
+        for (const t of c.tool_calls.filter(t => t.round === i))
+          html += '<div class="s-call">&rarr; ' + esc(t.name) + ' ' + esc(JSON.stringify(t.input)) + '<br>&larr; ' +
+            (t.answered ? (t.is_error ? '<span class="s-bad">error</span> ' : '') + esc(blockText(t.result) || JSON.stringify(t.result)) : 'no result') + '</div>';
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+  } catch (e) { html += '<div class="diag-msg">the chains could not be shown: ' + esc(e.message) + '</div>'; }
+  view.innerHTML = html;
+}
+$('sessSample').addEventListener('click', () => {
+  const smp = SESSION_SAMPLES['hr-assistant'];
+  showSession(Promise.resolve(smp.text), smp.key_hex, 'sample');
+});
+$('sessOpen').addEventListener('click', () => $('sessFile').click());
+$('sessFile').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0];
+  if (f) showSession(f.text(), null, 'file');
+  e.target.value = '';
 });
 
 function runAll() {
