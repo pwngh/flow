@@ -152,7 +152,12 @@ def _signature_of(tool, method):
         items.append(f"{declared['name']}: {claimed or declared['type']}")
     for p in params:
         required = p.default is P.empty and p.kind is not P.VAR_POSITIONAL
-        if p.kind is P.POSITIONAL_ONLY or (p.name in by_name and required):
+        if p.kind is P.POSITIONAL_ONLY:
+            # The runtime passes arguments by name only, so a required
+            # positional-only parameter can never be given one.
+            if required:
+                items.append(f"{p.name}: ?")
+        elif p.name in by_name and required:
             items.append(f"{p.name}: {_annotation_type(p.annotation) or '?'}")
     returns = _annotation_type(sig.return_annotation) or tool["output"]
     return f"({', '.join(items)}) -> {returns}"
