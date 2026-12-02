@@ -50,6 +50,10 @@
 - `estimate_cost` (`flowd.money`) prices model calls from exact usage and a user-supplied `PriceTable`: tokens times price summed over every category of every call, divided once and rounded once (`halfEven`); a missing usage, model or price makes the cost `unknown`, never zero.
 - `flowd.money.core` carries `@pwngh/money` 0.3.0's `exp`, `div`, `muldiv`, `enc` and `dec` rules and passes their conformance vectors, vendored under `conformance/money/` with a `PIN`.
 - `estimateCost` and `priceTableFromBytes` in the TypeScript binding give the same costs as Python on `conformance/money/cost.cases.json`, using `@pwngh/money` pinned to exactly 0.3.0.
+- The recorder redacts every event before it is written: credential shapes, `redact.patterns` and `redact.keys` from `$FLOW_HOME/config.json`, and denied headers become `[redacted:<kind>:<hmac8>]`; each event lists the parts redaction changed.
+- `flow gateway` and `flow recorder` refuse a `FLOW_HOME` holding anything others can read or a symbolic link, and log only fixed messages, never payloads.
+- `flow retention apply` deletes session files older than `retention_days` (default 30); the recorder applies it at start and daily.
+- `config.json` with `"data": "real"` is refused; only synthetic data is recorded until the privacy review.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.

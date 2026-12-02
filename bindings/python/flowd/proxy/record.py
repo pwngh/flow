@@ -58,7 +58,7 @@ def _tool_view(tool: dict) -> dict:
 class ProxyRecord:
     """Turns one connection's copies into one record file."""
 
-    def __init__(self, hello: dict, home: str | None = None):
+    def __init__(self, hello: dict, home: str | None = None, redact=None):
         home = home or str(flow_home())
         started = time.time_ns() // 1_000_000
         day = time.strftime("%Y/%m/%d", time.gmtime(started / 1000))
@@ -72,6 +72,7 @@ class ProxyRecord:
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
         self._file = os.fdopen(fd, "wb")
         self._redact = secret_redactor()
+        self._redact_json = redact  # the recorder's redaction rules, if given
         self._last_n = 0
         self._pending: dict = {}
         self.counts: Counter = Counter()
@@ -82,6 +83,8 @@ class ProxyRecord:
         })
 
     def _write(self, record: dict) -> None:
+        if self._redact_json is not None:
+            record = self._redact_json(record)
         data = json.dumps(record, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         self._file.write((self._redact(data) or data) + b"\n")
 

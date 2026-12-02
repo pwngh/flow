@@ -15,7 +15,6 @@ from . import __version__
 # until then.
 _PLANNED = {
     "agent": "Turn recording on or off for an agent (on, off, status).",
-    "retention": "Delete session files older than the retention limit.",
 }
 
 
@@ -41,6 +40,21 @@ def _recorder(args: argparse.Namespace) -> int:
     return run()
 
 
+def _retention(args: argparse.Namespace) -> int:
+    from .session import retention
+    from .session.home import PrivacyError, flow_home, load_config
+
+    home = flow_home()
+    try:
+        days = load_config(home)["retention_days"]
+        removed = retention.apply(home, days)
+    except (PrivacyError, ValueError) as exc:
+        print(f"flow retention: {exc}", file=sys.stderr)
+        return 2
+    print(f"removed {removed} session file{'' if removed == 1 else 's'} older than {days} days")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flow",
@@ -58,6 +72,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     summary = "Write the gateway's copies to session files."
     commands.add_parser("recorder", help=summary, description=summary).set_defaults(func=_recorder)
+
+    summary = "Delete session files older than the retention limit."
+    ret = commands.add_parser("retention", help=summary, description=summary)
+    ret_commands = ret.add_subparsers(dest="action", metavar="<action>", required=True)
+    apply = ret_commands.add_parser("apply", help="delete expired session files now "
+                                                  "(retention_days in config.json, default 30)")
+    apply.set_defaults(func=_retention)
 
     for name, summary in _PLANNED.items():
         sub = commands.add_parser(name, help=summary, description=summary)

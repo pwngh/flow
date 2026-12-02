@@ -36,6 +36,6 @@ def test_flow_console_script_runs():
 
 
 def test_planned_command_says_not_available():
-    stub = subprocess.run([_flow(), "retention"], capture_output=True, text=True)
+    stub = subprocess.run([_flow(), "agent"], capture_output=True, text=True)
     assert stub.returncode == 2
     assert "not available" in stub.stderr

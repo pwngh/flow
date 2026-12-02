@@ -84,8 +84,17 @@ held a whole answer, timings), after redaction.
 .BR Authorization ,
 .B x-api-key
 and cookies are never stored.
+Before an event is written, credential shapes, configured patterns, the
+values of configured JSON keys and denied headers are replaced by
+.BR [redacted:<kind>:<hmac8>] ,
+a keyed hash, so equal values stay equal.
 .B redacted
-lists what redaction changed.
+lists the parts redaction changed:
+.BR model_input ,
+.BR tool_arguments ,
+.BR tool_results ,
+.BR answer ,
+.BR headers .
 .B content_sha256
 is the SHA-256 of
 .BR content 's
