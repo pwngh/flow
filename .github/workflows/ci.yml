@@ -197,6 +197,18 @@ jobs:
         run: web/build.sh
       - name: Smoke-test compile + run through the modules
         run: node web/verify.js
+      # Where the API key goes (live mode): statically, every fetch targets
+      # api.anthropic.com and the key is only read, sent and tested; in Chromium,
+      # a live run talks only to the page and api.anthropic.com (answered here,
+      # never really called) and the key reaches no storage or URL.
+      - name: The API key goes only to api.anthropic.com (source)
+        run: node web/check_keys.js
+      - name: The API key goes only to api.anthropic.com (browser)
+        working-directory: web
+        run: |
+          npm install --no-save --no-package-lock playwright@1.65.1
+          npx playwright install --with-deps chromium
+          node browser_check.mjs
 
   bindings:
     name: bindings (python + typescript)

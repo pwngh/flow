@@ -57,6 +57,7 @@
 - `vscode-flow` adds syntax highlighting for `.flow` files and a `flowc` problem matcher; `install.sh --errors` writes a compile task into a workspace.
 - `web/` is a playground that compiles and runs Flow in the browser with WebAssembly builds of `flowc` and `flowd`; tools are stubs, as in `flowd run`.
 - The playground's examples menu is built from `examples/` by `web/build.sh`; each example runs on the `--input` in its header comment.
+- On the paths CI exercises, the playground sends an API key only to `api.anthropic.com` and writes it to no browser storage or URL (`web/check_keys.js`, `web/browser_check.mjs`).
 
 ### Documentation
 
