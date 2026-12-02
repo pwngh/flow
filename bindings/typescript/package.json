@@ -29,11 +29,14 @@
     "test": "node --test test/*.test.cjs"
   },
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22.18"
   },
   "gypfile": true,
   "devDependencies": {
     "@types/node": "^20.0.0",
     "typescript": "^5.4.0"
+  },
+  "dependencies": {
+    "@pwngh/money": "0.3.0"
   }
 }
