@@ -95,3 +95,60 @@ def test_tool_calls_show_their_label_when_labels_exist(view):
     _, _, page = _get(server, f"/session?file={rel}")
 
     assert "hr_lookup_employee</b> <span class=muted>toolu_1 · read (name)" in page
+
+
+def _table(**models):
+    import json
+
+    from flowd.money import PriceTable
+
+    return PriceTable.from_bytes(json.dumps({"version": "synthetic-7", "currency": "USD", "per_tokens": 1000,
+                                             "models": models}).encode())
+
+
+def test_cost_estimated_with_its_table(view):
+    server, rel = view
+    table = _table(**{"claude-sonnet-4-5": {"input_tokens": 300, "output_tokens": 1500,
+                                            "cache_read_input_tokens": 30}})
+    server.viewer.prices = table
+    _, _, page = _get(server, f"/session?file={rel}")
+    # Each answer: 40 input and 17 output tokens. The chain has two answers: 75,000 / 1,000.
+    assert "Chain: cost estimated 0.75 USD" in page
+    # The session adds the side request: 112,500 / 1,000 = 112.5, half to even: 112.
+    assert "Session: cost estimated 1.12 USD" in page
+    assert f"price table synthetic-7, sha256 {table.sha256}" in page
+
+
+def test_cost_unknown_never_zero(view):
+    server, rel = view
+    _, _, page = _get(server, f"/session?file={rel}")
+    assert "Session: <span class=muted>cost unknown: no price table" in page
+    assert "Chain: <span class=muted>cost unknown: no price table" in page
+    server.viewer.prices = _table(**{"claude-sonnet-4-5": {"input_tokens": 300}})  # no output price
+    _, _, page = _get(server, f"/session?file={rel}")
+    assert "cost unknown: no price for output_tokens on claude-sonnet-4-5" in page
+    assert "estimated" not in page and "0.00 USD" not in page
+
+
+def test_flow_view_refuses_a_bad_price_table(tmp_path, capsys, monkeypatch):
+    from flowd.viewer.server import run
+
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("FLOW_HOME", str(home))
+    bad = tmp_path / "prices.json"
+    bad.write_text('{"version": "x", "currency": "USD", "per_tokens": 0, "models": {}}')
+    old = os.umask(0o022)
+    try:
+        assert run(prices=str(bad)) == 2
+    finally:
+        os.umask(old)
+    assert "cannot read the price table" in capsys.readouterr().err
+
+
+def test_an_answer_without_a_model_name_is_unknown():
+    from flowd.viewer.server import _calls
+
+    responses = [{"content": {"status": 200, "message": {"model": ["x"], "usage": {"input_tokens": 3}}}},
+                 {"content": {"status": 529, "message": None}}]
+    assert _calls(responses) == [("", None)]

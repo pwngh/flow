@@ -7,6 +7,11 @@ any other local port), a ``Host`` of this address (so a web page can't
 reach it by rebinding a domain name), and no foreign ``Origin``. Pages are plain HTML
 with every recorded value escaped, no script, and a policy that loads
 nothing from elsewhere. It only reads.
+
+Each session and chain shows its cost: "estimated" from a price table
+(``--prices FILE``, else ``$FLOW_HOME/prices.json`` if it exists), with the
+table's version and SHA-256, or "unknown" with the reason (no table, a missing
+price, missing usage), never zero.
 """
 
 from __future__ import annotations
@@ -21,6 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+from ..money import PriceTable, estimate_cost
+from ..money.core import exponent
 from ..session import index
 from ..session.chains import derive
 from ..session.home import PrivacyError, read_key
@@ -90,11 +97,51 @@ def _user_labels(home: Path):
         return None
 
 
+def default_prices(home: Path) -> Path:
+    """Where ``flow view`` looks for a price table when ``--prices`` is not given."""
+    return Path(home) / "prices.json"
+
+
+def _calls(responses: list) -> list:
+    """``(model, usage)`` for each billed answer. An error status is not billed;
+    a successful answer without usage leaves usage None, so the cost is unknown."""
+    out = []
+    for e in responses:
+        content = e.get("content") or {}
+        status = content.get("status")
+        if isinstance(status, int) and not 200 <= status < 300:
+            continue
+        message = content.get("message") if isinstance(content.get("message"), dict) else {}
+        model = message.get("model") if isinstance(message.get("model"), str) else ""
+        usage = message.get("usage") if isinstance(message.get("usage"), dict) else None
+        out.append((model, usage if model else None))  # no model to price: unknown
+    return out
+
+
+def _money(currency: str, minor: int) -> str:
+    exp = exponent(currency)
+    digits = str(abs(minor)).rjust(exp + 1, "0")
+    whole, frac = (digits[:-exp], digits[-exp:]) if exp else (digits, "")
+    return f"{'-' if minor < 0 else ''}{whole}{'.' + frac if frac else ''} {currency}"
+
+
+def _cost(calls: list, table: PriceTable | None) -> str:
+    """Cost for display: estimated with its table, or unknown with the reason. Never zero for unknown."""
+    if table is None:
+        return "<span class=muted>cost unknown: no price table (flow view --prices FILE)</span>"
+    c = estimate_cost(calls, table)
+    if c.status != "estimated":
+        return f"<span class=muted>cost unknown: {_e(c.reason)}</span>"
+    return (f"cost estimated {_e(_money(c.currency, c.minor))} <span class=muted>(price table "
+            f"{_e(c.table_version)}, sha256 {_e(c.table_sha256)})</span>")
+
+
 class Viewer:
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, prices: PriceTable | None = None):
         self.home = Path(home)
         self.key = read_key(self.home)
         self.token = secrets.token_urlsafe(24)
+        self.prices = prices
 
     def sessions_page(self) -> bytes:
         index.refresh(self.home)
@@ -123,19 +170,25 @@ class Viewer:
             return _page(rel, f"<h1>{_e(rel)}</h1><p class='st unreadable'>unreadable: {_e(exc)}</p>")
         d = derive(s)
         user_labels = _user_labels(self.home)  # per page, never shared between requests
+        responses = [e for e in s.events if e.get("kind") == "response"]
+        by_request = {(e.get("content") or {}).get("request_n"): e for e in responses}
         out = [f"<p><a href='/?t={_e(quote(self.token))}'>All sessions</a></p><h1>{_e(rel)}</h1>",
                f"<p>Agent session <b>{_e((s.header.get('agent') or {}).get('session_id'))}</b>, "
                f"upstream {_e(s.header.get('upstream'))}, data {_e(s.header.get('data'))}, started "
                f"{_e(s.header.get('started_at'))}.</p>",
                f"<p>File: <span class='st {_e(s.status)}'>{_e(s.status)}</span> {_e('; '.join(s.reasons))}</p>",
                f"<p class=muted>{len(s.events)} events, {len(d.chains)} chains, {len(d.side)} side requests "
-               f"(listed apart, never joined). Identity, if any, is what the agent reported.</p>"]
+               f"(listed apart, never joined). Identity, if any, is what the agent reported.</p>",
+               f"<p>Session: {_cost(_calls(responses), self.prices)}</p>"]
         for c in d.chains:
             out.append(f"<h2>Chain at event {c.first_n}: <span class='st {_e(c.status)}'>{_e(c.status)}</span></h2>")
             if c.reasons:
                 out.append("<ul>" + "".join(f"<li>{_e(r)}</li>" for r in c.reasons) + "</ul>")
             out.append(f"<p class=muted>model {_e(c.model)}, prompt {_e(c.prompt_id)}, request class "
                        f"{_e(c.request_class)}, user {_e(c.user)} (advisory)</p>")
+            # Every answer the chain paid for: each round's, and those of earlier attempts.
+            asked = [n for r in c.rounds for n in (*r.attempts, r.request_n)]
+            out.append(f"<p>Chain: {_cost(_calls([by_request[n] for n in asked if n in by_request]), self.prices)}</p>")
             # A chain starts with exactly one user message.
             first = (c.rounds[0].body.get("messages") or [None])[0] if c.rounds else None
             if isinstance(first, dict):
@@ -240,8 +293,8 @@ def make_handler(viewer: Viewer, port_ref: list):
     return Handler
 
 
-def serve(home: Path, port: int = 0, ready=None) -> ThreadingHTTPServer:
-    viewer = Viewer(home)
+def serve(home: Path, port: int = 0, ready=None, prices: PriceTable | None = None) -> ThreadingHTTPServer:
+    viewer = Viewer(home, prices)
     port_ref = [port]
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(viewer, port_ref))
     port_ref[0] = server.server_address[1]
@@ -250,7 +303,7 @@ def serve(home: Path, port: int = 0, ready=None) -> ThreadingHTTPServer:
     return server
 
 
-def run(port: int = 0) -> int:
+def run(port: int = 0, prices: str | None = None) -> int:
     import os
 
     from ..session.home import PrivacyError, check_private, flow_home
@@ -258,8 +311,24 @@ def run(port: int = 0) -> int:
     os.umask(0o077)
     home = flow_home()
     try:
-        check_private(home)
-        server = serve(home, port)
+        check_private(home)  # before anything in the home is opened
+    except (PrivacyError, FileNotFoundError) as exc:
+        msg = exc if isinstance(exc, PrivacyError) else "nothing has been recorded yet"
+        print(f"flow view: {msg}", file=sys.stderr)
+        return 2
+    path = Path(prices) if prices is not None else default_prices(home)
+    table = None
+    try:
+        table = PriceTable.load(path)
+    except FileNotFoundError as exc:
+        if prices is not None:  # only the default table may be absent
+            print(f"flow view: cannot read the price table {path}: {exc}", file=sys.stderr)
+            return 2
+    except (OSError, ValueError) as exc:
+        print(f"flow view: cannot read the price table {path}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        server = serve(home, port, prices=table)
     except (PrivacyError, FileNotFoundError) as exc:
         msg = exc if isinstance(exc, PrivacyError) else "nothing has been recorded yet"
         print(f"flow view: {msg}", file=sys.stderr)
