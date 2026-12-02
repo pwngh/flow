@@ -58,6 +58,7 @@
 - `scripts/measure_gateway.py` measures the latency the gateway adds to streamed calls, and `scripts/check_capture.py` reports seals, chains, linked tool calls and planted values for a capture run.
 - An otherwise valid session file cut off anywhere before its seal line is complete, by a crash or a kill, reads as `incomplete` with every whole event before the cut; tests kill the recorder at 200 random points and cut a sealed file at every byte.
 - `flow sessions` lists recorded sessions newest first, filtered by `--status`, `--user` or `--since`, from a SQLite index at `$FLOW_HOME/sessions/index.sqlite` that it refreshes from the session files; `flow index rebuild` builds it from nothing.
+- `replay` (`flowd.replay.loop`) replays an eligible chain on a candidate model or system prompt with recorded tool results only, served by occurrence and linked to the candidate's own `tool_use` ids, and reports it `matched`, `diverged` (with the call that had no recorded result, or else the first call that differs) or `stopped`.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
