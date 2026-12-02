@@ -61,6 +61,7 @@
 - `replay` (`flowd.replay.loop`) replays an eligible chain on a candidate model or system prompt with recorded tool results only, served by occurrence and linked to the candidate's own `tool_use` ids, and reports it `matched`, `diverged` (with the call that had no recorded result, or else the first call that differs) or `stopped`.
 - `flow view` serves a read-only page of recorded sessions on 127.0.0.1 with a random port and token: each session's chains with their status and reason, every round's answer, and each tool call with its arguments and linked result.
 - `flowd.replay` reaches nothing but the model: no module it loads imports a process, socket, HTTP or MCP library, and `AnthropicModel` (extra `replay`) is the one place the model SDK is imported, with the SDK's own retries off.
+- `Budget` (`flowd.replay.caps`) caps a check's model calls (every attempt counted), `max_tokens` per call, and an estimated input-token count per call taken on the assembled request; a cap hit or a missing count stops the replay as `capped`, so the check is inconclusive.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
