@@ -29,6 +29,29 @@ def test_run_scalar_input(tmp_path, inp, expected):
         assert rt.run(inp) == expected
 
 
+def test_last_execution_id_names_the_record_each_call_wrote(tmp_path):
+    import json
+
+    with Runtime(make_triage()(), trace_dir=str(tmp_path)) as rt:
+        assert rt.last_execution_id is None  # nothing has run yet
+        # A directory another writer left behind must not be mistaken for ours.
+        (tmp_path / "triage" / "exec_2099_01_01_ffffff").mkdir(parents=True)
+        rt.run(50)
+        first = rt.last_execution_id
+        rt.run(750)
+        second = rt.last_execution_id
+        with pytest.raises(FlowdError):
+            rt.run("seven")  # rejected before a trace is opened
+        assert rt.last_execution_id is None
+        rep_root = tmp_path / "rep"
+        rt.replay(tmp_path / "triage" / first, rep_root)
+        replayed = rt.last_execution_id
+    assert first != second
+    for root, eid in ((tmp_path, first), (tmp_path, second), (rep_root, replayed)):
+        manifest = json.loads((root / "triage" / eid / "manifest.json").read_text())
+        assert manifest["execution_id"] == eid
+
+
 def test_model_callback_receives_named_args(tmp_path):
     seen = []
     with Runtime(make_triage(seen)(), trace_dir=str(tmp_path)) as rt:

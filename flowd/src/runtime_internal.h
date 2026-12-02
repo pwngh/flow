@@ -106,6 +106,11 @@ struct flowd_runtime {
      * with the executor only guarantees the request is observed at the
      * next poll point, not immediately. */
     volatile sig_atomic_t cancel_requested;
+
+    /* Execution id of the trace the most recent run, resume or replay
+     * opened on this handle. Heap-owned. NULL when that call wrote no
+     * trace. Read through flowd_last_execution_id. */
+    char             *last_execution_id;
 };
 
 #endif /* FLOWD_RUNTIME_INTERNAL_H */

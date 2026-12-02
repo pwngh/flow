@@ -255,10 +255,6 @@ class _Service:
 
     # trace directories ------------------------------------------------------
 
-    def _executions(self, flow: str) -> set[str]:
-        d = self.root / flow
-        return {p.name for p in d.iterdir() if p.is_dir()} if d.is_dir() else set()
-
     def _trace_dir(self, execution_id: Any, flow: Optional[str]) -> Path:
         if not isinstance(execution_id, str) or not _EXEC_ID.match(execution_id):
             raise ValueError("execution_id is not a Flow execution id")
@@ -272,17 +268,16 @@ class _Service:
 
     # suspension tokens ------------------------------------------------------
 
-    def _public_token(self, token: str) -> tuple[str, str]:
-        """Turn the runtime's token (a path) into the client's, and return it
-        with the execution id of the suspended run."""
+    def _public_token(self, token: str) -> str:
+        """Turn the runtime's token (a path) into the client's."""
         path = Path(token)
         flow, execution_id = path.parent.parent.parent.name, path.parent.parent.name
         public = f"{flow}/{execution_id}/{path.stem}"
         if path.parent.name != "suspensions" or path.suffix != ".json" or not _TOKEN.match(public):
             raise FlowdError("the runtime returned a suspension token in an unknown layout")
-        return public, execution_id
+        return public
 
-    def _runtime_token(self, token: Any) -> tuple[str, str]:
+    def _runtime_token(self, token: Any) -> str:
         """Check a client's token and rebuild the path the runtime expects.
         Nothing from the client is used as a path until it has matched."""
         match = _TOKEN.match(token) if isinstance(token, str) else None
@@ -292,7 +287,7 @@ class _Service:
         path = self.root / flow / execution_id / "suspensions" / f"{suspension}.json"
         if not path.is_file():
             raise ValueError("no suspended run for this token")
-        return str(path), flow
+        return str(path)
 
     # calls ------------------------------------------------------------------
 
@@ -307,17 +302,16 @@ class _Service:
             return self.resume(args["token"], args["decision"])
         return self.run(self.tools[name], args)
 
-    def _settle(self, flow: str, before: set[str], result: Any) -> dict:
+    def _settle(self, result: Any) -> dict:
+        """Shape a run or resume result. Call it while holding ``_lock``: the
+        runtime names the record of its most recent call only."""
+        execution_id = self.rt.last_execution_id
         if isinstance(result, Suspension):
-            token, execution_id = self._public_token(result.token)
-            return {"status": "suspended", "token": token, "execution_id": execution_id}
-        out: dict[str, Any] = {"status": "complete", "output": result}
-        # The runtime does not say which record it wrote, so it is found by
-        # what appeared. If another process wrote to the same trace root in
-        # the meantime the id is left out rather than guessed.
-        new = self._executions(flow) - before
-        if len(new) == 1:
-            out["execution_id"] = new.pop()
+            out: dict[str, Any] = {"status": "suspended", "token": self._public_token(result.token)}
+        else:
+            out = {"status": "complete", "output": result}
+        if execution_id is not None:
+            out["execution_id"] = execution_id
         return out
 
     def run(self, tool: dict, args: dict) -> dict:
@@ -330,16 +324,13 @@ class _Service:
             if unknown:
                 raise ValueError(f"unknown argument(s): {', '.join(sorted(unknown))}")
             value = args
-        flow = tool["flow"]
         with self._lock:
-            before = self._executions(flow)
-            return self._settle(flow, before, self.rt.run(value, flow=flow))
+            return self._settle(self.rt.run(value, flow=tool["flow"]))
 
     def resume(self, token: Any, decision: Any) -> dict:
-        path, flow = self._runtime_token(token)
+        path = self._runtime_token(token)
         with self._lock:
-            before = self._executions(flow)
-            return self._settle(flow, before, self.rt.resume(path, decision))
+            return self._settle(self.rt.resume(path, decision))
 
     def trace(self, execution_id: Any, flow: Optional[str]) -> dict:
         t = open_trace(self._trace_dir(execution_id, flow))
@@ -360,15 +351,15 @@ class _Service:
             raise ValueError("model must be a non-empty string")
         original = self._trace_dir(execution_id, flow)
         flow = original.parent.name
-        # Each replay gets a directory of its own, so its record is the only
-        # one there whatever else is writing to the trace root.
+        # Each replay gets a directory of its own, so two replays that draw
+        # the same execution id cannot share a record.
         root = self.root / _REPLAYS / uuid.uuid4().hex
         with self._lock:
             output = self.rt.replay(str(original), str(root), model=model, flow=flow)
-        records = [p for p in (root / flow).iterdir() if p.is_dir()]
-        if len(records) != 1:
-            raise FlowdError("replay did not write exactly one record")
-        diff = diff_traces(original, records[0])
+            record = self.rt.last_execution_id
+        if record is None:
+            raise FlowdError("replay did not write a record")
+        diff = diff_traces(original, root / flow / record)
         return {
             "output": output,
             "replayed_from": execution_id,
@@ -410,9 +401,9 @@ def mcp_server(runtime: Runtime, *, name: Optional[str] = None, version: str = "
     """Return an ``mcp.server.Server`` that serves every flow of ``runtime``.
 
     Configure the Runtime first (providers, redactor); the server only calls
-    it. The caller keeps ownership and closes it. Use one server per Runtime,
-    and give each server process its own trace directory. Tool calls run on a
-    worker thread, so a host must not rely on thread-bound state.
+    it. The caller keeps ownership and closes it. Use one server per Runtime.
+    Tool calls run on a worker thread, so a host must not rely on thread-bound
+    state.
     """
     import anyio
     import mcp_types as types

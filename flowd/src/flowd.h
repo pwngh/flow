@@ -410,6 +410,22 @@ char *flowd_resume(flowd_runtime *rt,
                    char         **suspension_token);
 
 /*
+ * Return the execution id of the trace written by the most recent
+ * flowd_run, flowd_run_named, flowd_resume or flowd_replay on this
+ * handle (heap-allocated, caller frees). The id is the last component
+ * of the trace directory, <trace_dir>/<flow>/<execution_id>.
+ *
+ * The id is set as soon as the call opens its trace, so a run that
+ * suspended, failed or was cancelled reports its record too. A resume
+ * reports the new resumed record, and a replay the new replay record.
+ * Returns NULL when the most recent call wrote no trace: none has been
+ * made yet, it was given no trace directory, or it failed before the
+ * trace was opened. Unlike flowd_last_error_json this is per-handle
+ * and does not clear on read.
+ */
+char *flowd_last_execution_id(flowd_runtime *rt);
+
+/*
  * Return the most recent error as a JSON object (heap-allocated,
  * caller frees). Returns NULL when no error is pending.
  *

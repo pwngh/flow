@@ -120,6 +120,9 @@ int trace_writer_set_redactor(trace_writer_t   *w,
 /* The full trace directory path (e.g. "traces/onboard/exec_..."). */
 const char *trace_writer_dir(const trace_writer_t *w);
 
+/* The execution id (the last component of trace_writer_dir). */
+const char *trace_writer_execution_id(const trace_writer_t *w);
+
 /* Node id of the most recently created node (e.g. the output node right
  * after trace_writer_set_output), or NULL if none. */
 const char *trace_writer_last_node_id(const trace_writer_t *w);

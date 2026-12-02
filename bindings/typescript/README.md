@@ -96,7 +96,8 @@ way it did. The model step:
 The manifest alongside it carries `ir_hash` / `input_hash` / `output_hash`,
 status, and a token/cost budget. Read the JSON directly, or `openTrace(dir)` for
 a `Trace` with `.input`, `.output`, `.status`, `.budget`, `.modelCalls`, and
-`.nodes`.
+`.nodes`. After a `run`, `resume` or `replay`, `rt.lastExecutionId` names the
+record that call wrote: `<traceDir>/<flow>/<executionId>`.
 
 ## Serve the `model()` tools with Claude — no adapter code
 
