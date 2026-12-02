@@ -70,6 +70,7 @@
 - `flow check` runs the three replay sets and decides `passed`, `failed` or `inconclusive` on the sessions completed in all three: regressions from current A to the candidate against the allowance from A to B, failing only above both the allowance plus 3 and 1.5 times it; under 90% coverage or any cap stop is inconclusive. It writes JSON and Markdown reports of counts and reason codes only, with the tested commit, and exits 0 only on `passed`.
 - `flow agent on claude --mcp` also starts this folder's stdio MCP servers (user, local and project scope) behind the proxy, through `claude mcp remove` and `claude mcp add-json`; a project server gets a local entry, so `.mcp.json` is never written, and `flow agent off claude` puts each entry back only if it is unchanged.
 - `actions/release-gate/` is a composite action and a `pull_request_target` workflow template for the release gate: it reads the candidate (`flow/candidate.toml` and its one system prompt) at the pull request's head commit through the contents API, never checks out or runs the pull request, and posts `flow/release-gate` on that commit with a GitHub App's installation token; success only when the verdict is `passed`.
+- `examples/release-gate/` is a sample repository layout for the release gate: 20 synthetic sealed sessions, a prompt and a worse one, caps, the workflow, the GitHub App's settings (`flow-release-gate.app.yml`) and setup notes for the app, the protected environment and branch protection.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
@@ -93,6 +94,7 @@
 
 ### Documentation
 
+- `doc/measurements/m4.md` holds milestone 4's checks and the steps for the run on a real sample repository, the fork test included.
 - `doc/measurements/m1.md` holds milestone 1's measurements and the steps for the Claude Code capture run.
 - `doc/measurements/m3.md` holds milestone 3's offline run and the steps for the run on real models.
 - Manual pages for the two commands, the C API, the language, the IR and the trace format are under `doc/`.
