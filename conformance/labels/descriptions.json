@@ -1,0 +1,145 @@
+{
+ "about": "No word in the name: the first sentence of the description decides (it ends at . ? or ! before a space, or at a blank line; a single line break is a wrap), else unknown.",
+ "rules_version": 1,
+ "cases": [
+  {
+   "tool": {
+    "name": "mcp__hr__employee",
+    "description": "Returns one employee's synthetic profile. Never changes it.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__jira__issue",
+    "description": "Creates an issue in the synthetic tracker.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__slack__channel",
+    "description": "Archives a channel.\nUse with care.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__crm__account",
+    "description": "Looks up an account. Then deletes nothing.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__misc__frobnicate",
+    "description": "Frobnicates the widget.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "unknown",
+    "source": "none"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__misc__nodesc",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "unknown",
+    "source": "none"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__misc__fork_repository",
+    "description": "Fork a repository to an account.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "unknown",
+    "source": "none"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__crm__customer",
+    "description": "Look up a customer! Use another tool to update it.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__crm__ticket",
+    "description": "A synthetic helpdesk tool that\ncreates support tickets. Never deletes them.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__bank__funds",
+    "description": "Transferred funds between two synthetic accounts.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  }
+ ]
+}

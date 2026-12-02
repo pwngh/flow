@@ -216,8 +216,8 @@ jobs:
       # The tests are copied out of the checkout so that `import flowd`
       # can only find the installed wheel. Some test files read the
       # checkout itself (the examples, the package sources, the money
-      # vectors), so they are left out here; CI runs them against the
-      # checkout.
+      # vectors, the label cases), so they are left out here; CI runs
+      # them against the checkout.
       - name: Test the wheel in a clean venv
         run: |
           set -eu
@@ -237,6 +237,7 @@ jobs:
                 --ignore=tests/test_native_files.py \
                 --ignore=tests/test_money_vectors.py \
                 --ignore=tests/test_cost.py \
+                --ignore=tests/session/test_label_cases.py \
                 --deselect tests/test_mcp_tools.py::test_local_serves_the_tools_that_are_not_bound
             )
           done

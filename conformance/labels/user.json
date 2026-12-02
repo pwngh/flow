@@ -1,0 +1,72 @@
+{
+ "about": "A label a person accepted wins, but only for the exact definition (name and SHA-256 of the canonical JSON without cache_control).",
+ "rules_version": 1,
+ "cases": [
+  {
+   "tool": {
+    "name": "mcp__jira__create_issue",
+    "description": "Synthetic tracker.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "user": [
+    {
+     "tool": "mcp__jira__create_issue",
+     "sha256": "6e68162f80a96e48c320c8a8572159633431c1b6c857624b694d0fe28e78555f",
+     "label": "read"
+    }
+   ],
+   "want": {
+    "label": "read",
+    "source": "user"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__jira__create_issue",
+    "description": "Synthetic tracker.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    },
+    "cache_control": {
+     "type": "ephemeral"
+    }
+   },
+   "user": [
+    {
+     "tool": "mcp__jira__create_issue",
+     "sha256": "6e68162f80a96e48c320c8a8572159633431c1b6c857624b694d0fe28e78555f",
+     "label": "read"
+    }
+   ],
+   "want": {
+    "label": "read",
+    "source": "user"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__jira__create_issue",
+    "description": "Synthetic tracker, changed.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "user": [
+    {
+     "tool": "mcp__jira__create_issue",
+     "sha256": "6e68162f80a96e48c320c8a8572159633431c1b6c857624b694d0fe28e78555f",
+     "label": "read"
+    }
+   ],
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  }
+ ]
+}

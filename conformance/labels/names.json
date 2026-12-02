@@ -1,0 +1,160 @@
+{
+ "about": "Words in the tool name decide; an mcp__<server>__ prefix is not part of the name. Change wins over read.",
+ "rules_version": 1,
+ "cases": [
+  {
+   "tool": {
+    "name": "mcp__hr__list_employees",
+    "description": "Synthetic HR directory.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__hr__get_employee",
+    "description": "Synthetic HR record.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__jira__create_issue",
+    "description": "Synthetic tracker.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__jira__searchIssues",
+    "description": "Synthetic tracker.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__slack__send_message",
+    "description": "Synthetic chat.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__slack__postMessage",
+    "description": "Synthetic chat.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__deploy-tools__get_status",
+    "description": "Synthetic deploys.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__db__get_or_create_user",
+    "description": "Synthetic database.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "delete-record",
+    "description": "Synthetic store.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "TodoWrite",
+    "description": "Synthetic list.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "mcp__db__SQLQuery",
+    "description": "Synthetic database.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  }
+ ]
+}
