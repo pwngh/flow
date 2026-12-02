@@ -103,6 +103,7 @@ ffibuilder.cdef(
                              const char *signature, flowd_model_fn impl,
                              const char *impl_version, void *user_ctx);
     int flowd_set_redactor(flowd_runtime *, flowd_redactor_fn, void *user_ctx);
+    int flowd_set_trace_dir(flowd_runtime *, const char *trace_dir);
 
     char *flowd_run(flowd_runtime *, const char *input_json,
                     const char *trace_dir, char **suspension_token);
