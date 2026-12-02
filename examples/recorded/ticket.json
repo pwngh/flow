@@ -1,0 +1,21 @@
+{
+  "format": "flow-playground-recording",
+  "version": 1,
+  "source": "synthetic",
+  "note": "Synthetic: written by hand as a placeholder, not a model answer. scripts/record_examples.mjs replaces it with a real recording.",
+  "calls": [
+    {
+      "tool": "classify",
+      "model_id": "triage-v1",
+      "output_type": "Triage",
+      "args": {
+        "text": "login keeps failing, please refund"
+      },
+      "output": {
+        "category": "billing",
+        "urgency": 2,
+        "needs_human": true
+      }
+    }
+  ]
+}

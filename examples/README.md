@@ -122,6 +122,13 @@ flowc/flowc examples/approval/review.flow -o /tmp/review.ir.json
 flowd/flowd run /tmp/review.ir.json --input '"how do I export my data?"'
 ```
 
+## Recorded answers
+
+[`recorded/`](recorded) holds model answers for the playground, one file per
+example: each `model()` call's arguments and answer. Today they are
+synthetic placeholders, written by hand; `scripts/record_examples.mjs`
+replaces them with answers from a real model. See `web/README.md`.
+
 ## More
 
 For the language reference see `man doc/man5/flow.5`, and

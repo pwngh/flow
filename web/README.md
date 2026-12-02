@@ -20,8 +20,8 @@ about that key on every change:
 - `web/check_keys.js` reads the page's source. Every `fetch` must take a
   literal `https://api.anthropic.com/` URL; `XMLHttpRequest`, `WebSocket`,
   `EventSource`, `sendBeacon`, dynamic `import()`, IndexedDB, the Cache API,
-  service workers, `document.cookie`, `cookieStore` and scripts or frames from other hosts are
-  banned; and every line that uses the key must be one of a reviewed list: it
+  service workers, `document.cookie`, `cookieStore` and scripts or frames from
+  other hosts are banned; and every line that uses the key must be one of a reviewed list: it
   is read from its field, sent as the `x-api-key` header of the one fetch, and
   tested for presence.
 - `web/browser_check.mjs` loads the built page in Chromium, types a dummy key
@@ -29,13 +29,36 @@ about that key on every change:
   than the page's own and `api.anthropic.com`, if it opens a WebSocket or
   starts a service worker, or if the key is ever written to `localStorage`,
   `sessionStorage`, a cookie or the URL (every write is recorded, and base64 is
-  decoded), or is found
-  there after the run and after a reload. Anthropic is not called; the check
-  answers for it.
+  decoded), or is found there after the run and after a reload. Anthropic is
+  not called; the check answers for it.
 
 So, for the paths these checks cover, the key goes only to
 `api.anthropic.com` and is not stored by the page. They check this page's
 code, not your browser, its extensions or its password manager.
+
+## Recorded model answers
+
+Without a key, a `model()` tool would return an empty default, so a first run
+looks like nothing happened. Each example can ship answers recorded from one
+run: `examples/recorded/<example>.json`. When a call's tool, model id, output
+type and arguments all match a recorded call, the page answers it from the
+recording and says so under the output. Change the input or the flow and the
+recording no longer matches; the tool gets its default again. Replay always
+uses the tool cards, never recordings.
+
+A recording is either `"source": "model"`, with the model and the date, or
+`"source": "synthetic"`, a placeholder written by hand, which the page labels
+as not from a model. The files in the repository today are synthetic. To
+record real answers, build the page and run, with your own key:
+
+```sh
+web/build.sh
+ANTHROPIC_API_KEY=... node scripts/record_examples.mjs   # --model, --only <example>
+```
+
+It sends the request the page sends in live mode (`web/lib/model.js`), one
+per `model()` call, and rewrites the files. A model change needs a new
+recording. `verify.js` checks every recording is used by its example.
 
 ## How it's built
 

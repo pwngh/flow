@@ -36,6 +36,7 @@ const KEY_LINES = new Map([
   ['if (apiKey) {', 2],
   ['if (!apiKey) { runAll(); if (lastIR) snapshotCurrent(); return; }', 1],
   ["if (apiKey && t && t.level === 'model') {", 1],
+  ["if (servedRecorded && !apiKey && t && t.level === 'model') {", 1],   /* keyless: a recorded answer */
   ["if (apiKey || !$('live').checked) return;", 1],
   ["$('replay').disabled = !!apiKey;", 2],
   ["$('live').disabled = !!apiKey;", 1],

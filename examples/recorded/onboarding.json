@@ -1,0 +1,25 @@
+{
+  "format": "flow-playground-recording",
+  "version": 1,
+  "source": "synthetic",
+  "note": "Synthetic: written by hand as a placeholder, not a model answer. scripts/record_examples.mjs replaces it with a real recording.",
+  "calls": [
+    {
+      "tool": "assess_risk",
+      "model_id": "claude-underwriter-v1",
+      "output_type": "RiskDecision",
+      "args": {
+        "report": {
+          "score": 0,
+          "history_years": 0
+        },
+        "amount": 15000
+      },
+      "output": {
+        "approve": false,
+        "band": "HIGH",
+        "rationale": "The credit report shows no score and no history, so a 15000 loan is not approved yet."
+      }
+    }
+  ]
+}
