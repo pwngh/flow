@@ -1,8 +1,9 @@
 /* tests/api/test_cli_model.c
  *
- * Model replay from the command line, end to end, against the local
- * mock server. The flowd binary has no host, so `--model` goes through
- * the Anthropic adapter built into libflowd. Covers:
+ * Model replay from the command line (rerun and eval), end to end,
+ * against the local mock server. The flowd binary has no host, so
+ * `--model` goes through the Anthropic adapter built into libflowd.
+ * Covers:
  *
  *   1. `flowd rerun --model` re-invokes the model step: the request
  *      reaches the server with the recorded prompt and the new model
@@ -11,6 +12,8 @@
  *      provider.
  *   3. The API key from the environment is in no file of the new trace.
  *   4. A provider error makes rerun exit 1.
+ *   5. `flowd eval --model` replays the recorded run on the model,
+ *      reports the model step and the output as changed, and exits 1.
  *
  * Runs ./flowd, so it must be started from the flowd/ directory, as
  * tests/run.sh does. Exit 0 on success, non-zero on failure.
@@ -225,6 +228,49 @@ test_rerun_provider_error(void)
     mock_server_stop(srv);
 }
 
+static void
+test_eval_model(void)
+{
+    char out[4096], cmd[1024], detail[4300];
+
+    mock_server_t *srv = mock_server_start(REPLY_OK);
+    if (!srv) { fail("eval/mock-start", "could not bind"); return; }
+    aim_at(srv);
+
+    snprintf(cmd, sizeof cmd,
+             "./flowd eval %s %s --model %s --trace-dir %s/eval --json "
+             "2>%s/err", IR_PATH, ORIG, MODEL, WORK, WORK);
+    int rc = run_cmd(cmd, out, sizeof out);
+    if (rc != 1) {
+        snprintf(detail, sizeof detail, "exit %d, stdout=%s", rc, out);
+        bail("eval/exit-1-on-change", detail);
+    }
+    ok("eval/exit-1-on-change");
+    mock_server_stop(srv);
+
+    /* cJSON prints one tab between a key and its value. */
+    if (strstr(out, "\"runs_replayed\":\t1,")
+        && strstr(out, "\"runs_changed\":\t1,")
+        && strstr(out, "\"runs_output_changed\":\t1,")
+        && strstr(out, "\"runs_failed\":\t0,")) {
+        ok("eval/counts-one-changed-run");
+    } else {
+        fail("eval/counts-one-changed-run", out);
+    }
+    if (strstr(out, "\"node\":\t\"n1\"")
+        && strstr(out, "\"kind\":\t\"model_call\"")
+        && strstr(out, "\"name\":\t\"" MODEL "\"")) {
+        ok("eval/names-the-model-step");
+    } else {
+        fail("eval/names-the-model-step", out);
+    }
+    if (strstr(out, "\"steps_changed\":\t[\"n1\", \"n2\"]")) {
+        ok("eval/run-lists-changed-steps");
+    } else {
+        fail("eval/run-lists-changed-steps", out);
+    }
+}
+
 int
 main(void)
 {
@@ -256,6 +302,7 @@ main(void)
 
     test_rerun_model();
     test_rerun_provider_error();
+    test_eval_model();
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

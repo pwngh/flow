@@ -17,6 +17,8 @@ prints a recorded run
 .RB ( trace ),
 re-executes a recorded run
 .RB ( rerun ),
+re-executes every recorded run and reports what changed
+.RB ( eval ),
 strict-compares two recorded traces
 .RB ( replay ),
 and diffs traces
@@ -24,7 +26,9 @@ and diffs traces
 .B replay
 only compares two existing trace directories;
 .B rerun
-is the subcommand that executes a recorded run again.
+and
+.B eval
+are the subcommands that execute recorded runs again.
 The
 .B run
 subcommand executes a compiled IR against deterministic,
@@ -190,6 +194,109 @@ Root under which the new
 trace directory is written.  Defaults to
 .IR ./traces\-rerun .
 It may not be the root that holds the original trace.
+.SS eval
+Re-execute every recorded run of a flow and report what changed.
+.PP
+.RS
+.nf
+flowd eval <ir.json> <traces_dir> [--model ID] [--trace-dir DIR] [--json]
+.fi
+.RE
+.PP
+.I traces_dir
+is a trace root
+.RI ( <flow>/<execution_id>/
+directories), one flow's directory, or one run's directory.  Every
+run found there is re-executed as
+.B rerun
+does, in path order, and its new trace is compared with the original
+on the fields
+.B replay
+compares, except the IR hash.  A run counts as changed when its
+status, node count, output or any step's recorded invocations
+differ.  Leaving the IR hash out lets a new version of the IR be
+evaluated against old runs.
+.PP
+Two kinds of run are skipped and listed: a run whose status is not
+.BR complete ,
+and a run of a flow the IR does not declare.
+.PP
+The report gives the number of runs replayed, changed, changed in
+their output, failed and skipped, then each changed step with the
+number of runs it changed in, then the changed, failed and skipped
+runs.  A step is named by its flow, node id, kind and the tool,
+model or subflow it called.
+.PP
+.RS
+.nf
+$ flowd eval claim_v2.ir.json traces
+runs replayed        3
+runs changed         2
+runs output changed  2
+runs failed          0
+runs skipped         0
+
+steps changed
+  adjudicate  n4  output  2 runs
+
+changed runs
+  traces/adjudicate/exec_2026_12_02_e007e8  ->  traces-eval/exec_2026_12_02_e007e8/adjudicate/exec_2026_12_02_4fe467  (output changed)
+  traces/adjudicate/exec_2026_12_02_edc8ee  ->  traces-eval/exec_2026_12_02_edc8ee/adjudicate/exec_2026_12_02_bb02b6  (output changed)
+.fi
+.RE
+.PP
+The exit status makes
+.B eval
+usable as a gate, for example before a model upgrade: 0 when no run
+changed, 1 when at least one did, 2 when the evaluation itself did
+not succeed.
+.TP
+.BI --model " ID"
+Run the model steps again on model
+.IR ID ,
+with the limits described under
+.BR rerun .
+Without it every step is restored, so only a change in the IR can
+change a result.
+.TP
+.BI --trace-dir " DIR"
+Root for the new traces.  Defaults to
+.IR ./traces\-eval .
+Each replay is written under
+.IR DIR/<original_execution_id>/<flow>/<execution_id>/ .
+It may not be
+.IR traces_dir .
+.TP
+.B --json
+Print the report as one JSON object with the fields
+.BR runs_replayed ,
+.BR runs_changed ,
+.BR runs_output_changed ,
+.BR runs_failed ,
+.BR runs_skipped ,
+.B steps_changed
+and
+.BR runs .
+Each entry of
+.B runs
+names the
+.B original
+trace, its
+.BR flow ,
+the
+.B result
+.RB ( same ,
+.BR changed ,
+.B failed
+or
+.BR skipped ),
+and, depending on the result, the
+.B replay
+trace, the changed step ids, the
+.B error
+or the
+.B reason
+it was skipped.
 .SS replay
 Compare a recorded trace against its replay, asserting that the
 fields it checks match.
@@ -282,6 +389,8 @@ the flow completed (or suspended) and its trace was written; for
 the run was printed; for
 .BR rerun ,
 the run was re-executed and its new trace was written; for
+.BR eval ,
+every run was replayed and none changed; for
 .BR replay ,
 the compared fields show no divergences; for
 .BR diff ,
@@ -296,6 +405,8 @@ the IR failed to load or the flow errored during execution; for
 .BR rerun ,
 the IR failed to load, it does not declare the recorded flow, or the
 re-execution failed; for
+.BR eval ,
+at least one run changed; for
 .BR replay ,
 the traces diverge.
 .TP
@@ -313,6 +424,11 @@ this includes a
 no built-in provider can serve, and a
 .B --trace-dir
 that holds the original trace.
+For
+.BR eval ,
+this is every failure that is not a changed result: the IR failed to
+load, no run was found, no run could be replayed with the IR, or at
+least one replay failed.
 .SH FILES
 .TP
 .I traces/<flow_name>/<execution_id>/
@@ -321,7 +437,9 @@ Per-execution trace directory.
 .TP
 .B ANTHROPIC_API_KEY
 API key for the built-in Anthropic adapter.  Read only by
-.BR "rerun \-\-model" .
+.B "rerun \-\-model"
+and
+.BR "eval \-\-model" .
 It is sent as a request header and is never written to a trace.
 .TP
 .B ANTHROPIC_BASE_URL

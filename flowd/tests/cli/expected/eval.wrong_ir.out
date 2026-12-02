@@ -1,0 +1,12 @@
+runs replayed        0
+runs changed         0
+runs output changed  0
+runs failed          0
+runs skipped         5
+
+skipped runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa1  flow 'adjudicate' is not in this IR
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa2  flow 'adjudicate' is not in this IR
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa3  flow 'adjudicate' is not in this IR
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa4  flow 'adjudicate' is not in this IR
+  tests/cli/work/many/other/exec_1970_01_01_aaaaa5  flow 'other' is not in this IR
