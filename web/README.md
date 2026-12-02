@@ -11,6 +11,32 @@ real, but every leaf tool returns a default value of its declared output type.
 There is no network and no side effect, so evaluating an arbitrary program is a
 pure, deterministic computation. The only thing worth bounding is CPU/memory.
 
+## Where your API key goes
+
+The page runs offline by default. With an Anthropic key in the key field,
+`model()` tools call Claude straight from the browser. CI checks two things
+about that key on every change:
+
+- `web/check_keys.js` reads the page's source. Every `fetch` must take a
+  literal `https://api.anthropic.com/` URL; `XMLHttpRequest`, `WebSocket`,
+  `EventSource`, `sendBeacon`, dynamic `import()`, IndexedDB, the Cache API,
+  service workers, `document.cookie`, `cookieStore` and scripts or frames from other hosts are
+  banned; and every line that uses the key must be one of a reviewed list: it
+  is read from its field, sent as the `x-api-key` header of the one fetch, and
+  tested for presence.
+- `web/browser_check.mjs` loads the built page in Chromium, types a dummy key
+  and runs a flow in live mode. It fails if any request goes to a host other
+  than the page's own and `api.anthropic.com`, if it opens a WebSocket or
+  starts a service worker, or if the key is ever written to `localStorage`,
+  `sessionStorage`, a cookie or the URL (every write is recorded, and base64 is
+  decoded), or is found
+  there after the run and after a reload. Anthropic is not called; the check
+  answers for it.
+
+So, for the paths these checks cover, the key goes only to
+`api.anthropic.com` and is not stored by the page. They check this page's
+code, not your browser, its extensions or its password manager.
+
 ## How it's built
 
 Two WebAssembly modules, because flowc and flowd each define their own
