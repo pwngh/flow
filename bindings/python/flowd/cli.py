@@ -12,10 +12,21 @@ import sys
 from . import __version__
 
 def _agent(args: argparse.Namespace) -> int:
-    from .agents import claude
+    from .agents import claude, claude_mcp
 
+    if args.mcp and args.action != "on":
+        print("flow agent: --mcp goes with on; off restores the MCP servers too", file=sys.stderr)
+        return 2
     try:
-        out = {"on": claude.on, "off": claude.off, "status": claude.status}[args.action]()
+        if args.action == "on":
+            out = claude.on()
+            if args.mcp:
+                out += "\n" + claude_mcp.on()
+        elif args.action == "off":
+            # The MCP entries first: an edited one stops everything, unchanged.
+            out = "\n".join(filter(None, (claude_mcp.off(), claude.off())))
+        else:
+            out = claude.status()
     except claude.AgentError as exc:
         print(f"flow agent {args.action}: {exc}", file=sys.stderr)
         return 1
@@ -166,6 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     agent = commands.add_parser("agent", help=summary, description=summary)
     agent.add_argument("action", choices=("on", "off", "status"))
     agent.add_argument("agent", choices=("claude",), help="the agent (only claude for now)")
+    agent.add_argument("--mcp", action="store_true",
+                       help="with on: also start this folder's stdio MCP servers behind Flow's proxy")
     agent.set_defaults(func=_agent)
 
     summary = "Rebuild the session index from the session files."
