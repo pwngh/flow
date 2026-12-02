@@ -160,8 +160,24 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The macOS Python is a universal2 build, and by default so is the
+      # wheel it makes: tagged for Intel too, with an Intel half that has
+      # no libflowd in it. Build for arm64 only, and tag the wheel with
+      # this runner's macOS version, which is what the libraries target.
       - name: Build the Python wheel
-        run: python -m pip wheel --no-deps --wheel-dir dist bindings/python
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = macOS ]; then
+            export ARCHFLAGS="-arch arm64"
+            export MACOSX_DEPLOYMENT_TARGET="$(sw_vers -productVersion | cut -d. -f1).0"
+            export _PYTHON_HOST_PLATFORM="macosx-$MACOSX_DEPLOYMENT_TARGET-arm64"
+          fi
+          python -m pip wheel --no-deps --wheel-dir dist bindings/python
+          ls dist/flowd-*"$(uname -m)".whl
+          if [ "$RUNNER_OS" = macOS ]; then
+            unzip -q dist/flowd-*.whl 'flowd/_flowd*.so' -d "$RUNNER_TEMP/wheel-arch"
+            test "$(lipo -archs "$RUNNER_TEMP"/wheel-arch/flowd/_flowd*.so)" = arm64
+          fi
 
       # The tests are copied out of the checkout so that `import flowd`
       # can only find the installed wheel.

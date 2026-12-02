@@ -85,6 +85,8 @@ git push origin v0.1.0
 - The Linux files are built on `ubuntu-latest`. An older glibc may not
   run them.
 - The wheels are for CPython 3.12 only.
+- The macOS files target the macOS version of the runner. The wheel's
+  tag carries that version, so `pip` refuses it on an older macOS.
 - The npm package compiles a native addon when it is installed. Its
   `binding.gyp` looks for `libflowd.a` and `flowd.h` in `../../flowd`,
   relative to the package. That path only exists in a checkout of this
