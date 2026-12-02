@@ -120,6 +120,10 @@ h_0 = 32 zero bytes
 .fi
 .RE
 .PP
+The event bytes are the event's body (the request body, or the response
+bytes as they streamed) followed by its metadata in canonical form, as the
+gateway sends them to the recorder over
+.IR $FLOW_HOME/recorder.sock .
 .I k
 is the 32-byte install key in
 .I $FLOW_HOME/key

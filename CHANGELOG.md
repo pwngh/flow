@@ -42,6 +42,7 @@
 - `flow_trace`, `flow_replay` and `flow_resume` are MCP tools that read a recorded run, re-execute it, and resume a suspended one.
 - `flow` is the command `pwngh-flow` installs (`flow --version`, `flow --help`); the C runtime's command stays `flowd`.
 - `read_session` (`flowd.session`) reads a `flow-session(5)` file and reports it `sealed`, `incomplete` or `invalid`; the seal must match a keyed hash chain over every event.
+- `flow gateway` forwards Anthropic Messages API calls from 127.0.0.1 to `--upstream` byte for byte, streaming as bytes arrive; it numbers and hash-chains every event per agent session, copies it to the recorder socket without waiting, and seals each session when it is idle for 30 minutes or the gateway stops.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.

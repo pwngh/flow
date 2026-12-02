@@ -24,6 +24,11 @@ def event_hash(key: bytes, data: bytes) -> bytes:
     return hmac.new(key, data, hashlib.sha256).digest()
 
 
+def event_mac(key: bytes):
+    """An ``e_n`` to feed in pieces (``update``), for bytes that stream past."""
+    return hmac.new(key, digestmod=hashlib.sha256)
+
+
 def link(key: bytes, prev: bytes, n: int, e: bytes) -> bytes:
     if n < 1:
         raise ValueError("event numbers start at 1")
