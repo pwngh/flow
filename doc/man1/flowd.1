@@ -193,7 +193,9 @@ Root under which the new
 .I <flow>/<execution_id>/
 trace directory is written.  Defaults to
 .IR ./traces\-rerun .
-It may not be the root that holds the original trace.
+While
+.B FLOWD_EXECUTION_ID_SUFFIX
+is set, it may not be the root that holds the original trace.
 .SS eval
 Re-execute every recorded run of a flow and report what changed.
 .PP
@@ -421,9 +423,15 @@ For
 .BR rerun ,
 this includes a
 .B --model
-no built-in provider can serve, and a
+no built-in provider can serve, a
+.B claude-*
+model when
+.B ANTHROPIC_API_KEY
+is unset or empty, and a
 .B --trace-dir
-that holds the original trace.
+that holds the original trace while
+.B FLOWD_EXECUTION_ID_SUFFIX
+is set.
 For
 .BR eval ,
 this is every failure that is not a changed result: the IR failed to

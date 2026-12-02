@@ -182,9 +182,15 @@ expect_err rerun_wrong_ir     1 "records flow 'adjudicate'" \
 expect_err rerun_drifted_ir   1 'R157' \
     ./flowd rerun tests/cli/claim_drift.ir.json "$RUN" \
         --trace-dir "$WORK/rerun-bad"
-# The new trace may not go under the root that holds the original.
+# With the execution id pinned, the new trace may not go under the root
+# that holds the original: it would get the original's directory.
 expect_err rerun_same_root    2 'holds the original trace' \
     ./flowd rerun "$IR" "$RUN" --trace-dir "$WORK/orig"
+# Unpinned, the new trace gets a fresh id, so a rerun's own trace can be
+# rerun into the root that holds it.
+expect_out rerun_same_root_unpinned "$EXPECTED/rerun.out" 0 \
+    env FLOWD_EXECUTION_ID_SUFFIX= \
+    ./flowd rerun "$IR" "$RERUN" --trace-dir "$WORK/rerun"
 
 # --model without a host: only the built-in adapter can serve it.
 expect_err rerun_model_no_provider 2 'needs a host that registers a provider' \

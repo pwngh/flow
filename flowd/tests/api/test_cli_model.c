@@ -52,18 +52,21 @@ static void fail(const char *n, const char *d) {
     printf("not ok %s\n    %s\n", n, d ? d : "(no detail)"); g_fail++;
 }
 
+/* Remove a tree without following symlinks: a link is removed, never
+ * the files it points at. */
 static void
 rm_rf(const char *path)
 {
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (!S_ISDIR(st.st_mode)) { unlink(path); return; }
     DIR *d = opendir(path);
-    if (!d) { unlink(path); return; }
+    if (!d) return;
     struct dirent *de;
     while ((de = readdir(d))) {
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
         char c[1024]; snprintf(c, sizeof c, "%s/%s", path, de->d_name);
-        struct stat st;
-        if (stat(c, &st) == 0 && S_ISDIR(st.st_mode)) rm_rf(c);
-        else unlink(c);
+        rm_rf(c);
     }
     closedir(d); rmdir(path);
 }
