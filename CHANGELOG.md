@@ -64,6 +64,7 @@
 - `flowd.replay` reaches nothing but the model: no module it loads imports a process, socket, HTTP or MCP library, and `AnthropicModel` (extra `replay`) is the one place the model SDK is imported, with the SDK's own retries off.
 - `Budget` (`flowd.replay.caps`) caps a check's model calls (every attempt counted), `max_tokens` per call, and an estimated input-token count per call taken on the assembled request; a cap hit or a missing count stops the replay as `capped`, so the check is inconclusive.
 - `flow replay <sessions> (--model M | --system-prompt FILE) --caps FILE` replays every eligible chain three times in each of three sets (current A, current B, the candidate) on recorded tool results only, and reports per set how many sessions were `stable`, `mixed`, `diverged` or `stopped`; a cap hit makes the check inconclusive.
+- `scripts/replay_done_when.py` records synthetic sessions on one model and replays them on it and a second one, with a cap-stop run; `--fake` runs it offline.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
@@ -86,6 +87,7 @@
 ### Documentation
 
 - `doc/measurements/m1.md` holds milestone 1's measurements and the steps for the Claude Code capture run.
+- `doc/measurements/m3.md` holds milestone 3's offline run and the steps for the run on real models.
 - Manual pages for the two commands, the C API, the language, the IR and the trace format are under `doc/`.
 - `doc/guides/troubleshooting.md` covers build, compile and run errors.
 - `doc/guides/` also holds the building, using and reproducibility guides; the README says what Flow is for and what it will not do.
