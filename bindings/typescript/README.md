@@ -230,11 +230,14 @@ consumer rebuilds from source.
   under the IR's name (`flowd_register_tool` matches verbatim; a mismatch is
   `R152`). Keep the transform bijective so a `credit_check`/`creditCheck`
   collision can't silently break registration.
-- **No signature validation** (`R153` reserved, unchecked), so a stale generated
-  file whose *types* drifted from a newer IR isn't caught at runtime; the binding
-  does validate the loaded IR's `ir_version` against the supported 1.x range.
-  `implVersion` is threaded through registration but not yet persisted into
-  traces.
+- **Signatures are checked at registration.** `libflowd` compares the signature
+  a tool is registered with against the IR and answers `R153` on a mismatch.
+  The binding registers each tool with the loaded IR's own signature, so pass
+  `signatures: { credit_check: "(id: string) -> int" }` to pin what an
+  implementation was written against: a newer IR that changed the tool then
+  fails at startup. The binding also validates the loaded IR's `ir_version`
+  against the supported 1.x range. `implVersion` is threaded through
+  registration but not yet persisted into traces.
 - **One `Runtime` per handle, non-reentrant.** `run` / `resume` must not overlap
   (with or without `{ flow }`); `close()` frees it, and `Runtime` implements
   `Symbol.dispose` so `using rt = new Runtime(...)` works. The provider pool is
