@@ -1,0 +1,51 @@
+{
+  "about": "Cost estimates every binding must agree on. Synthetic prices and usage. A call is [model, usage]; usage null means none was reported.",
+  "table": {
+    "version": "synthetic-1",
+    "currency": "USD",
+    "per_tokens": 1000000,
+    "models": {
+      "model-a": {"input_tokens": 300, "output_tokens": 1500, "cache_creation_input_tokens": 375, "cache_read_input_tokens": 30},
+      "model-cent": {"input_tokens": 1}
+    }
+  },
+  "cases": [
+    {"name": "summed then rounded once",
+     "calls": [["model-cent", {"input_tokens": 600000}], ["model-cent", {"input_tokens": 600000}]],
+     "want": {"status": "estimated", "wire": "USD:1"}},
+    {"name": "half to even, down",
+     "calls": [["model-cent", {"input_tokens": 500000}]],
+     "want": {"status": "estimated", "wire": "USD:0"}},
+    {"name": "half to even, up",
+     "calls": [["model-cent", {"input_tokens": 1500000}]],
+     "want": {"status": "estimated", "wire": "USD:2"}},
+    {"name": "every category of every call",
+     "calls": [["model-a", {"input_tokens": 12000, "output_tokens": 3400, "cache_creation_input_tokens": 50000, "cache_read_input_tokens": 200000, "service_tier": "standard"}],
+               ["model-a", {"input_tokens": 900, "output_tokens": 77}]],
+     "want": {"status": "estimated", "wire": "USD:34"}},
+    {"name": "zero-token category needs no price",
+     "calls": [["model-cent", {"input_tokens": 2000000, "output_tokens": 0}]],
+     "want": {"status": "estimated", "wire": "USD:2"}},
+    {"name": "no calls cost nothing",
+     "calls": [],
+     "want": {"status": "estimated", "wire": "USD:0"}},
+    {"name": "missing usage is unknown",
+     "calls": [["model-a", {"input_tokens": 10}], ["model-a", null]],
+     "want": {"status": "unknown"}},
+    {"name": "unpriced category is unknown",
+     "calls": [["model-cent", {"input_tokens": 10, "output_tokens": 5}]],
+     "want": {"status": "unknown"}},
+    {"name": "empty usage is unknown",
+     "calls": [["model-a", {}]],
+     "want": {"status": "unknown"}},
+    {"name": "usage with no token count is unknown",
+     "calls": [["model-a", {"service_tier": "standard", "cache_creation": {"ephemeral_5m_input_tokens": 10}}]],
+     "want": {"status": "unknown"}},
+    {"name": "zero tokens on an unpriced model cost nothing",
+     "calls": [["model-b", {"input_tokens": 0}]],
+     "want": {"status": "estimated", "wire": "USD:0"}},
+    {"name": "unpriced model is unknown",
+     "calls": [["model-b", {"input_tokens": 10}]],
+     "want": {"status": "unknown"}}
+  ]
+}
