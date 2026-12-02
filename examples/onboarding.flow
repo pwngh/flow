@@ -1,4 +1,4 @@
-# onboarding.flow — a loan decision that touches all three effect levels.
+# onboarding.flow — a loan decision that uses three effect levels.
 #
 # Every tool declares what it may do, and the runtime treats each level
 # differently when it records and replays a run:

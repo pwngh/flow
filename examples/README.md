@@ -1,8 +1,8 @@
 # Examples
 
-Three Flow programs, smallest first. Each file is commented line by line.
-Build the tools once from the repo root, then run every command below from
-the repo root too.
+Three Flow programs, smallest first. Each file opens with comments that
+explain it. Build the tools once from the repo root, then run every command
+below from the repo root too.
 
 ```sh
 ./build.sh --no-test
@@ -33,7 +33,7 @@ flowc/flowc examples/triage.flow -o /tmp/triage.ir.json
 flowd/flowd run /tmp/triage.ir.json --input 750   # -> 2
 ```
 
-## 3. onboarding: all three effect levels
+## 3. onboarding: three effect levels
 
 [`onboarding.flow`](onboarding.flow) is a loan decision. Each of its tools
 declares a different effect level, and that level decides how the runtime
@@ -79,9 +79,7 @@ Python, in [`../bindings/python/examples`](../bindings/python/examples)
 (`onboarding.py`):
 
 ```sh
-cd bindings/python
-./install.sh
-python3 examples/onboarding.py
+(cd bindings/python && ./install.sh && python3 examples/onboarding.py)
 ```
 
 TypeScript, in
@@ -89,12 +87,11 @@ TypeScript, in
 (`onboarding.ts`):
 
 ```sh
-cd bindings/typescript
-npm install && npm run build
-cd examples
-npx tsc onboarding.ts onboarding.flow.ts --module commonjs --target es2022 \
-    --moduleResolution node --esModuleInterop
-node onboarding.js
+(cd bindings/typescript && npm install && npm run build)
+(cd bindings/typescript/examples &&
+  npx tsc onboarding.ts onboarding.flow.ts --module commonjs --target es2022 \
+    --moduleResolution node --esModuleInterop &&
+  node onboarding.js)
 ```
 
 Each binding's README shows the next steps: serving the model step with
