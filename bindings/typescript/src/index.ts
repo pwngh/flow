@@ -80,6 +80,7 @@ interface Native {
     rt: unknown, flow: string, originalTraceDir: string, newTraceDir: string,
     newModelId: string | null,
   ): RunResult;
+  setTraceDir(rt: unknown, traceDir: string): number;
   lastExecutionId(rt: unknown): string | null;
   destroy(rt: unknown): void;
 }
@@ -233,6 +234,11 @@ export interface RuntimeOptions {
   implVersion?: string;
 }
 
+/**
+ * A suspended execution. `token` is an opaque id, not a path: store it and
+ * hand it back as it is. A Runtime on the same IR and `traceDir` can resume
+ * it, in this process or another, once.
+ */
 export class Suspension {
   constructor(
     readonly token: string,
@@ -255,6 +261,9 @@ export class Runtime {
     const { raw, doc } = readIr(irPathOrJson);
     this.traceDir = opts.traceDir ?? "traces";
     this.handle = native().loadIr(raw);
+    // The runtime resolves suspension tokens under this directory, so a
+    // fresh Runtime can resume a run another process suspended.
+    native().setTraceDir(this.handle, this.traceDir);
     const ver = opts.implVersion ?? null;
     this.flows = (doc.flows ?? []).map((f) => f.name);
 
@@ -371,7 +380,13 @@ export class Runtime {
     return this.finish(r);
   }
 
-  /** Resume a suspended flow. Writes a new trace; the original is untouched. */
+  /**
+   * Resume a suspended flow. Writes a new trace; the original is untouched.
+   * The runtime looks `token` up under this Runtime's `traceDir` and never
+   * opens it as a path. A token resumes once: after a resume completes or
+   * suspends again, a second resume throws FlowdError with code R159. A
+   * resume that fails leaves the token usable.
+   */
   resume(token: string, decision: unknown): unknown {
     this.checkOpen();
     const r = native().resume(this.handle, token, JSON.stringify(decision ?? null));
