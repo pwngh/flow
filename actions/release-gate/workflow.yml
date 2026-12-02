@@ -1,0 +1,55 @@
+# The Flow release gate. Copy this file to .github/workflows/ in the
+# repository whose agent you check, change the default branch name and the
+# two paths if yours differ, and follow examples/release-gate/README.md for the
+# GitHub App, the protected environment and branch protection.
+#
+# It runs the default branch's copy of this workflow for each pull request
+# into the default branch (pull_request_target), with the pull request's
+# head commit as input. It never checks out, imports or runs the pull
+# request's code: the candidate (flow/candidate.toml and the one system
+# prompt it names) is read at the head commit through the contents API, as
+# data. The recorded sessions come from the default branch's checkout
+# (synthetic ones only, in the first version). The Flow key, the model key
+# and the app's key reach only this job, through the protected environment.
+name: flow release gate
+
+on:
+  pull_request_target:
+    branches: [main]  # your default branch
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}  # GITHUB_TOKEN gets nothing; the app's token posts the check
+
+jobs:
+  gate:
+    # Only pull requests into the default branch, whatever the trigger says.
+    # An edit runs it again only when it changed the base branch (a retarget).
+    if: >-
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    # In the job, not the workflow, so an edit that skips the job cancels nothing.
+    concurrency:
+      group: flow-release-gate-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: flow-release-gate  # protected: deployment branches limited to the default branch
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the default branch (never the pull request)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Flow release gate
+        uses: pwngh/flow/actions/release-gate@FLOW_COMMIT_SHA  # pin to a full commit of pwngh/flow
+        with:
+          head-sha: ${{ github.event.pull_request.head.sha }}
+          sessions: flow/sessions  # recorded session files, in the default branch
+          caps: flow/caps.json  # model_calls, max_tokens, input_tokens
+          app-client-id: ${{ vars.FLOW_GATE_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.FLOW_GATE_APP_PRIVATE_KEY }}
+          flow-key: ${{ secrets.FLOW_KEY }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
