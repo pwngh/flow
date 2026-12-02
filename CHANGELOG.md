@@ -47,6 +47,8 @@
 - `flowd.proxy.record` writes those copies to a view-only record under `FLOW_HOME/proxy/`: tool lists with their four hints as given, and each tool call with its arguments and result; it is never merged into a session.
 - `flow recorder` writes the gateway's copies to `flow-session(5)` files, with each streamed answer assembled and its usage kept as reported; a copy that is missing or fails its hash check is written as a gap.
 - `derive` (`flowd.session.chains`) finds the single-message chains in a session, links each `tool_use` to its `tool_result` by id, and marks each chain `eligible`, `ineligible`, `rejected` or `incomplete` with the reason.
+- `estimate_cost` (`flowd.money`) prices model calls from exact usage and a user-supplied `PriceTable`: tokens times price summed over every category of every call, divided once and rounded once (`halfEven`); a missing usage, model or price makes the cost `unknown`, never zero.
+- `flowd.money.core` carries `@pwngh/money` 0.3.0's `exp`, `div`, `muldiv`, `enc` and `dec` rules and passes their conformance vectors, vendored under `conformance/money/` with a `PIN`.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
