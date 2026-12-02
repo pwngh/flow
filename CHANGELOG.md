@@ -57,6 +57,7 @@
 - `flow agent on claude` starts the gateway and recorder as user services and points Claude Code's `env.ANTHROPIC_BASE_URL` at the gateway, keeping any earlier value as the upstream; `flow agent off claude` restores the original `settings.json` bytes, or shows the difference and changes nothing if the file was edited; `flow agent status claude` reports both services and today's sessions.
 - `scripts/measure_gateway.py` measures the latency the gateway adds to streamed calls, and `scripts/check_capture.py` reports seals, chains, linked tool calls and planted values for a capture run.
 - An otherwise valid session file cut off anywhere before its seal line is complete, by a crash or a kill, reads as `incomplete` with every whole event before the cut; tests kill the recorder at 200 random points and cut a sealed file at every byte.
+- `flow sessions` lists recorded sessions newest first, filtered by `--status`, `--user` or `--since`, from a SQLite index at `$FLOW_HOME/sessions/index.sqlite` that it refreshes from the session files; `flow index rebuild` builds it from nothing.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.

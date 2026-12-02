@@ -55,6 +55,70 @@ def _retention(args: argparse.Namespace) -> int:
     return 0
 
 
+def _index(args: argparse.Namespace) -> int:
+    import os
+
+    from .session import index
+    from .session.home import flow_home
+
+    from .session.home import PrivacyError, key_path
+
+    os.umask(0o077)
+    home = flow_home()
+    if not key_path(home).exists():
+        print("flow index: nothing has been recorded yet", file=sys.stderr)
+        return 2
+    try:
+        n = index.rebuild(home)
+    except PrivacyError as exc:
+        print(f"flow index: {exc}", file=sys.stderr)
+        return 2
+    print(f"indexed {n} session file{'' if n == 1 else 's'}")
+    return 0
+
+
+def _sessions(args: argparse.Namespace) -> int:
+    import os
+    from datetime import datetime, timezone
+
+    from .session import index
+    from .session.home import flow_home
+
+    from .session.home import PrivacyError, key_path
+
+    os.umask(0o077)
+    home = flow_home()
+    if not key_path(home).exists():
+        print("flow sessions: nothing has been recorded yet", file=sys.stderr)
+        return 2
+    try:
+        index.refresh(home)
+    except PrivacyError as exc:
+        print(f"flow sessions: {exc}", file=sys.stderr)
+        return 2
+    since = None
+    if args.since:
+        try:
+            since = int(datetime.strptime(args.since, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+        except ValueError:
+            print("flow sessions: --since takes a date, YYYY-MM-DD", file=sys.stderr)
+            return 2
+    rows = index.sessions(home, status=args.status, user=args.user, since_ms=since, limit=args.limit)
+    if args.json:
+        print(index.to_json(rows))
+        return 0
+    if not rows:
+        print("no sessions")
+    for r in rows:
+        started = (datetime.fromtimestamp(r["started_ms"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M")
+                   if r["started_ms"] else "?")
+        line = f"{started}  {r['status']:<10}  {r['eligible_chains']}/{r['chains']} chains eligible  {r['file']}"
+        if r["reason"]:
+            line += f"  ({r['reason']})"
+        print(line)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flow",
@@ -85,6 +149,20 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("action", choices=("on", "off", "status"))
     agent.add_argument("agent", choices=("claude",), help="the agent (only claude for now)")
     agent.set_defaults(func=_agent)
+
+    summary = "Rebuild the session index from the session files."
+    idx = commands.add_parser("index", help=summary, description=summary)
+    idx_commands = idx.add_subparsers(dest="action", metavar="<action>", required=True)
+    idx_commands.add_parser("rebuild", help=summary).set_defaults(func=_index)
+
+    summary = "List recorded sessions, newest first."
+    ses = commands.add_parser("sessions", help=summary, description=summary)
+    ses.add_argument("--status", choices=("sealed", "incomplete", "invalid", "unreadable"))
+    ses.add_argument("--user", help="the user the agent reported (advisory)")
+    ses.add_argument("--since", help="sessions started on or after this date (YYYY-MM-DD)")
+    ses.add_argument("--limit", type=int, default=50)
+    ses.add_argument("--json", action="store_true", help="print JSON")
+    ses.set_defaults(func=_sessions)
     return parser
 
 
