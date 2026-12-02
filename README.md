@@ -30,7 +30,7 @@ Flow is a language, a compiler and a runtime in one repository:
 - **`flowc`** compiles a `.flow` file into a JSON program, the IR.
 - **`flowd`** runs the IR and writes a trace: the inputs, output and model of every step.
 
-Python and TypeScript bindings wrap the same runtime, so a host writes only the tools. The Python binding can also serve any flow to MCP clients.
+Python and TypeScript bindings wrap the same runtime, so a host writes only the tools. The Python binding also works with MCP both ways: it serves any flow to MCP clients, and a flow can use tools that MCP servers provide.
 
 ```flow
 type Applicant    = { id: string, email: string, amount: int }
@@ -56,10 +56,10 @@ flow onboard(Applicant) -> RiskDecision {
 
 It is a beta, and this is what stands behind it today:
 
-- `make test` passes 72 checks in `flowc` and 43 in `flowd`.
+- `make test` passes 72 checks in `flowc` and 88 in `flowd`.
 - CI builds both under GCC and Clang with `-std=c99 -pedantic -Wall -Wextra -Werror`, then runs them under AddressSanitizer, UBSan and TSan.
 - CI fuzzes the two parsers that read untrusted input, and checks that the IR and the traces come out byte for byte the same.
-- CI runs the Python and TypeScript binding tests. The Python suite has 99 tests, and they include the MCP server driven by a real MCP client, in process and over stdio.
+- CI runs the Python and TypeScript binding tests. The Python suite has 164 tests, and they include the MCP server driven by a real MCP client, in process and over stdio.
 
 The limits are under [What it will not do](#what-it-will-not-do).
 
@@ -68,7 +68,11 @@ The limits are under [What it will not do](#what-it-will-not-do).
 - **Effects are declared.** Every tool says whether it is deterministic, a model call or a mutation. The compiler carries that into the IR, so the runtime knows which steps touch the outside world.
 - **Every step is recorded.** A trace holds each step's inputs and output, the model that answered, token counts, and hashes of the program, the input and the result.
 - **Replay never repeats a side effect.** A replay restores mutations from the record. Only the model steps run again, on the inputs they saw the first time.
-- **Same input, same bytes.** The IR is byte-deterministic. Traces are byte-identical once the clock and the id suffix are pinned.
+- **Same input, same bytes.** The IR is byte-deterministic. Traces of runs with the same tool results are byte-identical once the clock and the id suffix are pinned.
+- **Every run names its record.** `flowd_last_execution_id` returns the execution id that a run, resume or replay wrote (`last_execution_id` in Python, `lastExecutionId` in TypeScript).
+- **A paused run resumes once.** The token an approval gate returns is an opaque id, never a path. It resumes the run one time, and the steps after the gate run then.
+- **Signatures are checked when tools register.** A signature that does not match the IR is refused with `R153`; registering without one skips the check. The Python binding derives one from each method.
+- **Budgets stop a run.** `flowd_set_budget`, or `Runtime.set_budget` in Python, limits a run's tokens, cost and model time. The model call that goes past a limit stops the run with `R161`.
 - **One runtime, several hosts.** C, Python and TypeScript all drive the same `libflowd`, and read the same IR and the same traces.
 - **Plain C99.** The compiler and the runtime need a C compiler, flex, bison, libcurl and libcrypto.
 
@@ -95,7 +99,7 @@ To run a flow with real tools, pick a binding:
 | **Systems** | Linux and macOS, on x86_64 and arm64. |
 | **Hosts** | C through `libflowd`, Python 3.10 or newer, and Node through the TypeScript binding. |
 | **Models** | Any model, through a provider the host registers. A Claude provider ships with both bindings. |
-| **MCP** | The Python binding serves each flow as one MCP tool. See [Serve a flow to MCP clients](bindings/python/README.md#serve-a-flow-to-mcp-clients). |
+| **MCP** | Both ways, in the Python binding. It serves each flow as one MCP tool ([Serve a flow to MCP clients](bindings/python/README.md#serve-a-flow-to-mcp-clients)), and a flow's tools can be served by MCP servers ([Use MCP servers as a flow's tools](bindings/python/README.md#use-mcp-servers-as-a-flows-tools)). |
 | **Editors** | VS Code syntax highlighting, in `vscode-flow/`. |
 
 ## How it works
@@ -124,20 +128,20 @@ flowchart LR
 |---|---|
 | `flowc file.flow -o file.ir.json` | Compiles a flow to IR. |
 | `flowd run file.ir.json [--flow NAME] [--input JSON] [--trace-dir DIR]` | Runs a flow with stub tools and writes a trace. |
+| `flowd trace <trace_dir> [--json]` | Prints one recorded run: its totals, then every step with its inputs and output. |
+| `flowd rerun <ir.json> <trace_dir> [--model ID] [--trace-dir DIR]` | Re-executes a recorded run and writes a new trace. Without `--model` every step is restored from the record, so no host is needed; with it the model steps run again. |
+| `flowd eval <ir.json> <traces_dir> [--model ID] [--trace-dir DIR] [--json]` | Re-executes every recorded run under a directory and reports what changed. Exits 1 if anything did. |
 | `flowd replay <trace_a> <trace_b>` | Compares two traces strictly and exits 1 if they differ. |
 | `flowd diff <trace_a> <trace_b>` | Reports the differences step by step, as JSON. |
 | `python -m flowd.contrib.mcp --host MODULE:CLASS` | Serves a flow to MCP clients over stdio. |
 
-Running a recorded trace against another model goes through the library: `flowd_replay` in C, `Runtime.replay` in the bindings.
+With `--model`, `flowd rerun` and `flowd eval` run the model steps again on another model. From the command line that works for `claude-*` models, through the built-in Anthropic adapter, with `ANTHROPIC_API_KEY` set. Any other model needs a host that registers a provider: `flowd_replay` in C, `Runtime.replay` in the bindings.
 
 ## What it will not do
 
-- **Survive a crash mid-run.** A run is atomic. This is not durable execution.
-- **Resume a flow that has steps after its approval gate.** Today that fails with `R155`. A flow whose gate is its last step resumes correctly.
-- **Check a tool's signature.** A tool's argument and return types are not checked when the host registers it.
-- **Run two flows at once on one runtime handle.** `libflowd` is non-reentrant per handle. Use one runtime per unit of work.
+- **Resume a run after a crash.** A run that crashes is not picked up again, and any change it already made stays made. For long jobs, run Flow inside a durable worker.
+- **Run two flows at once on one runtime handle.** Use one runtime per thread; a handle runs one flow at a time.
 - **Run your tools from the command line.** `flowd run` uses stub tools. Real tools need a host.
-- **Repeat a mutation on replay.** This one is by design.
 
 ## Docs
 
@@ -147,7 +151,8 @@ Running a recorded trace against another model goes through the library: `flowd_
 | [Using flowc, flowd and libflowd](doc/guides/using.md) | Compiling, running, replay and diff, with the C calls. |
 | [Reproducibility](doc/guides/reproducibility.md) | What is byte-identical, and what has to be pinned. |
 | [Troubleshooting](doc/guides/troubleshooting.md) | Build and runtime problems. |
-| [examples/](examples/) | Small programs to read and run. |
+| [Examples](examples/README.md) | Three programs to read and run, from `hello` to a loan decision with a lookup, a model call and a mutation. |
+| [Changelog](CHANGELOG.md) | What has changed. |
 | Man pages in `doc/` | `flow(7)`, `flow-effects(7)`, `flow-provenance(7)`, `flow-suspension(7)`, `flow(5)`, `flow-ir(5)`, `flow-trace(5)`, `flowc(1)`, `flowd(1)`, `libflowd(3)`. |
 
 ## Project layout
