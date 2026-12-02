@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 import os
 import typing
 from abc import ABC, abstractmethod
@@ -413,16 +414,22 @@ class Runtime:
         ``FlowdError`` with code ``R161``; no later step runs and try/else
         does not catch it. The trace keeps that call's usage.
 
-        Usage is counted from providers that report it
-        (``register_provider`` with ``invoke_with_metrics``). A model method on
-        the implementation class reports none. Calling this again replaces the
-        limits; with no arguments it removes them.
+        Tokens and cost are counted from providers that report them
+        (``register_provider`` with ``invoke_with_metrics``); time is measured
+        for every provider call. A model method on the implementation class
+        counts toward none of them. Calling this again replaces the limits;
+        with no arguments it removes them.
         """
         self._check_open()
-        for name, value in (("tokens", tokens), ("cost_cents", cost_cents),
-                            ("elapsed_ms", elapsed_ms)):
-            if value is not None and (isinstance(value, bool) or value < 0):
-                raise ValueError(f"{name} must be a non-negative number")
+        for name, value in (("tokens", tokens), ("elapsed_ms", elapsed_ms)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name} must be a non-negative whole number")
+        if cost_cents is not None and (
+            isinstance(cost_cents, bool) or not math.isfinite(cost_cents) or cost_cents < 0
+        ):
+            raise ValueError("cost_cents must be a finite, non-negative number")
         _lib.flowd_set_budget(
             self._rt, int(tokens or 0), float(cost_cents or 0.0), int(elapsed_ms or 0)
         )

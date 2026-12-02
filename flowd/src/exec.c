@@ -1805,10 +1805,16 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
                                          impl->user_ctx);
         }
 model_result_check:;
-        /* The call is accounted. If it pushed a total past its limit,
-         * the run stops here: its result is not used, and the node keeps
-         * the usage it recorded so the manifest counts what was spent. */
-        if (result_json != NULL && ctx->rt->has_budget) {
+        /* The call is accounted, whether it returned or failed. If it
+         * pushed a total past its limit, the run stops here: R161
+         * replaces the result, or a failure try/else would catch, and
+         * the node keeps the usage it recorded so the manifest counts
+         * what was spent. A cancellation (R160) keeps its own code. */
+        bool catchable_failure = result_json == NULL && err_json != NULL
+            && strncmp(err_json, "R160", 4) != 0
+            && strncmp(err_json, "R161", 4) != 0;
+        if ((result_json != NULL || catchable_failure)
+            && ctx->rt->has_budget) {
             char *over = gateway_budget_overrun(&ctx->rt->budget);
             if (over != NULL) {
                 free(result_json);
