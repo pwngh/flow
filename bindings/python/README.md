@@ -291,7 +291,8 @@ Details worth knowing:
   protocol error or a timeout does the same.
 - **Results.** The remote tool's structured content is the value. A server
   wraps a scalar or a list as `{"result": value}`; that is unwrapped when the
-  Flow type is not a record. A text-only result is read as JSON.
+  Flow type is not a record. A text-only result is the text itself for a
+  `string` tool, and is read as JSON for any other type.
 - **One background thread.** Flow tool callbacks are synchronous and the MCP
   client is async, so the host runs one event loop on its own thread. Bindings
   to the same server share one connection. Close the host, or use it as a

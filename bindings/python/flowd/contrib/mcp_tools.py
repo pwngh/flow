@@ -34,7 +34,7 @@ Flow tool callbacks are synchronous and the MCP client is async, so the host
 runs one event loop on a background thread. Close the host (or use it as a
 context manager) to disconnect and stop that thread.
 
-Needs the ``mcp`` SDK, 2.x (``pip install "flowd[mcp]"``).
+Needs the ``mcp`` SDK, 2.1 or newer (``pip install "flowd[mcp]"``).
 """
 
 from __future__ import annotations
