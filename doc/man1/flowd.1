@@ -15,16 +15,16 @@ executes flows
 .RB ( run ),
 prints a recorded run
 .RB ( trace ),
+re-executes a recorded run
+.RB ( rerun ),
 strict-compares two recorded traces
 .RB ( replay ),
 and diffs traces
 .RB ( diff ).
-Re-executing a recorded run against a new model is done through the
-C API
-.BR flowd_replay (),
-not this binary;
 .B replay
-here only compares two existing trace directories.
+only compares two existing trace directories;
+.B rerun
+is the subcommand that executes a recorded run again.
 The
 .B run
 subcommand executes a compiled IR against deterministic,
@@ -96,7 +96,7 @@ A failed step shows its error.
 .RS
 .nf
 flow       triage
-execution  exec_2026_12_02_6ff72a
+execution  exec_2026_12_02_70bb85
 status     complete
 elapsed    0 ms
 tokens     0 in, 0 out
@@ -128,6 +128,68 @@ Print one JSON object instead: the manifest under
 and the node records, in execution order, under
 .BR nodes .
 Values are printed whole, in the form they were recorded.
+.SS rerun
+Re-execute a recorded run and write a new trace.
+.PP
+.RS
+.nf
+flowd rerun <ir.json> <trace_dir> [--model ID] [--trace-dir DIR]
+.fi
+.RE
+.PP
+.I trace_dir
+is the execution directory of the original run.  The flow to run is
+the one its manifest names, and its input is the recorded input.
+The output is printed to stdout and the path of the new trace to
+stderr.  The original trace is not changed.
+.PP
+Without
+.BR --model ,
+no tool and no model is called.  Every step is restored from the
+record, so no host program and no stub is needed, and a mutation is
+never repeated.  The flow's own logic runs again around the restored
+steps.  If it now feeds a step a different input than the record
+holds, the rerun fails with
+.B R157
+instead of returning an answer the original run never produced.
+.PP
+.RS
+.nf
+$ flowd rerun triage.ir.json traces/triage/exec_2026_12_02_70bb85
+2
+flowd: trace written to traces\-rerun/triage/exec_2026_12_02_e3f431
+.fi
+.RE
+.TP
+.BI --model " ID"
+Run the model steps again on model
+.IR ID ,
+with the inputs the original recorded.  Every other step is still
+restored.  A model call needs a provider, and this binary has no
+host to register one, so it can only use the provider built into
+.BR libflowd :
+the Anthropic adapter.  That adapter serves model ids that start
+with
+.BR claude\- ,
+reads its key from
+.BR ANTHROPIC_API_KEY ,
+sends the step's
+.B prompt
+string as one user message, and returns the reply as a string.  It
+fits tools of the shape
+.BR "(prompt: string) \-> string" .
+For any other model id
+.B rerun
+exits 2 and says that a model replay needs a host that registers a
+provider with
+.BR flowd_register_provider ().
+.TP
+.BI --trace-dir " DIR"
+Root under which the new
+.I <flow>/<execution_id>/
+trace directory is written.  Defaults to
+.IR ./traces\-rerun .
+It may not be the root that holds the original trace.
 .SS replay
 Compare a recorded trace against its replay, asserting that the
 fields it checks match.
@@ -158,7 +220,9 @@ a new model with the recorded inputs, and restoring Level 3
 library function
 .BR flowd_replay ()
 declared in
-.IR flowd.h ;
+.IR flowd.h ,
+or from the command line with
+.BR rerun ;
 this subcommand compares the trace such a replay writes against
 the original.
 .SS diff
@@ -216,6 +280,8 @@ Success.  For
 the flow completed (or suspended) and its trace was written; for
 .BR trace ,
 the run was printed; for
+.BR rerun ,
+the run was re-executed and its new trace was written; for
 .BR replay ,
 the compared fields show no divergences; for
 .BR diff ,
@@ -227,6 +293,9 @@ Invocation error (no subcommand given, or unknown subcommand);
 for
 .BR run ,
 the IR failed to load or the flow errored during execution; for
+.BR rerun ,
+the IR failed to load, it does not declare the recorded flow, or the
+re-execution failed; for
 .BR replay ,
 the traces diverge.
 .TP
@@ -237,11 +306,28 @@ this includes a directory with no
 .I manifest.json
 and a manifest that lists a node record missing from
 .IR nodes/ .
+For
+.BR rerun ,
+this includes a
+.B --model
+no built-in provider can serve, and a
+.B --trace-dir
+that holds the original trace.
 .SH FILES
 .TP
 .I traces/<flow_name>/<execution_id>/
 Per-execution trace directory.
 .SH ENVIRONMENT
+.TP
+.B ANTHROPIC_API_KEY
+API key for the built-in Anthropic adapter.  Read only by
+.BR "rerun \-\-model" .
+It is sent as a request header and is never written to a trace.
+.TP
+.B ANTHROPIC_BASE_URL
+Base URL for the built-in Anthropic adapter.  Defaults to
+.IR https://api.anthropic.com .
+The test suite points it at a local mock server.
 .TP
 .B SOURCE_DATE_EPOCH
 Decimal Unix timestamp.  When set, the trace writer uses this
