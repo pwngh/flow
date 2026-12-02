@@ -26,12 +26,13 @@ function exampleFiles() {
   return files.sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
 }
 
-/* The `--input` value from the header comment. Lines ending in `\` continue. */
+/* The `--input` of the `flowd run` line in the header comment. Lines ending in
+ * `\` continue. */
 function inputOf(rel, src) {
   const comment = src.split('\n').filter(l => l.startsWith('#')).map(l => l.replace(/^#\s?/, ''));
   const joined = comment.join('\n').replace(/\\\n\s*/g, ' ');
-  const m = joined.match(/--input\s+(?:'([^']*)'|(\S+))/);
-  if (!m) throw new Error(`examples/${rel}: no --input in the header comment`);
+  const m = joined.match(/flowd run [^\n]*?--input\s+(?:'([^']*)'|(\S+))/);
+  if (!m) throw new Error(`examples/${rel}: no flowd run --input in the header comment`);
   return m[1] !== undefined ? m[1] : m[2];
 }
 

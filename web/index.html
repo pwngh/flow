@@ -300,7 +300,7 @@ var bootWS = (function () {
   if (ws && location.hash) history.replaceState(null, '', location.pathname + location.search);
   if (!ws) { try { ws = JSON.parse(localStorage.getItem(WS_KEY) || 'null'); } catch (_) {} }
   $('src').value = (ws && ws.src) || SAMPLE;
-  if (ws && ws.input != null) $('input').value = ws.input;
+  $('input').value = (ws && ws.input != null) ? ws.input : TEMPLATES.triage.input;
   if (ws && ws.model) $('model').value = ws.model;
   $('template').innerHTML = '<option value="" disabled selected>examples…</option>' +
     Object.keys(TEMPLATES).map(k => `<option value="${k}">${k}</option>`).join('');

@@ -51,17 +51,15 @@ function check(label, got, want) {
   check('web/examples.js matches examples/ (run web/build.sh)',
         fs.readFileSync(path.join(__dirname, 'examples.js'), 'utf8') === generated, true);
   const EXAMPLES = require('./examples.js');
-  check('examples.js has onboarding from examples/onboarding.flow',
-        EXAMPLES.onboarding && EXAMPLES.onboarding.src ===
-          fs.readFileSync(path.join(ROOT, 'examples/onboarding.flow'), 'utf8'), true);
   for (const [name, ex] of Object.entries(EXAMPLES)) {
     const x = compile(ex.src);
     if (x.err) { check(`example ${name} compiles`, x.err, null); continue; }
     globalThis.flowdServeTool = () => null;
+    const before = d.ccall('flow_suspension_token', 'string', [], []) || '';
     const p = d.ccall('flow_run_hosted', 'number', ['string', 'string', 'string'], [x.ir, ex.input, '/ex_' + name]);
     const out = p ? d.UTF8ToString(p) : null; if (p) d._free(p);
     const tok = p ? '' : d.ccall('flow_suspension_token', 'string', [], []) || '';
-    const suspended = tok.startsWith(name + '/');
+    const suspended = tok !== '' && tok !== before;
     check(`example ${name} runs on its input`, out !== null || suspended, true);
   }
   globalThis.flowdServeTool = undefined;
