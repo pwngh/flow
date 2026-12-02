@@ -270,74 +270,14 @@
 
 <script src="flowc.js"></script>
 <script src="flowd.js"></script>
+<script src="examples.js"></script>
 <script>
-const SAMPLE =
-`type RiskReport = { score: int, flagged: bool }
-
-tool risk_check(amount: int) -> RiskReport
-  effect model("risk-v1")
-
-flow triage(int) -> int {
-  report = risk_check(it)
-  tier   = if report.flagged then 3
-           else if report.score > 700 then 2
-           else 1
-  tier
-}
-`;
 const $ = id => document.getElementById(id);
 
-/* Starter flows for the examples menu — each a complete, compiling story across
- * the effect levels. */
-const CLASSIFY =
-`type Triage = { category: string, urgency: int, needs_human: bool }
-
-tool classify(text: string) -> Triage
-  effect model("triage-v1")
-
-flow ticket(string) -> Triage {
-  classify(it)
-}
-`;
-const REVIEW =
-`type Draft = { text: string, risk: int }
-type Approval = { approver: string, ok: bool }
-
-tool draft_reply(question: string) -> Draft
-  effect model("support-v1")
-tool await_human_approval(prompt: string) -> Approval
-  effect mutation
-
-flow review(string) -> Approval {
-  draft = draft_reply(it)
-  await_human_approval(draft.text)
-}
-`;
-const ONBOARD =
-`type Application = { id: string, amount: int }
-type Credit = { score: int, band: string }
-type Decision = { approve: bool, rationale: string }
-
-tool fetch_credit(id: string) -> Credit
-  effect deterministic
-tool assess(score: int, amount: int) -> Decision
-  effect model("underwriter-v1")
-tool notify(id: string, approved: bool) -> bool
-  effect mutation
-
-flow onboard(Application) -> Decision {
-  credit = fetch_credit(it.id)
-  decision = assess(credit.score, it.amount)
-  ok = notify(it.id, decision.approve)
-  decision
-}
-`;
-const TEMPLATES = {
-  'triage':                   { src: SAMPLE,   input: '750' },
-  'request → response':       { src: CLASSIFY, input: '"login keeps failing, please refund"' },
-  'human approval gate':      { src: REVIEW,   input: '"how do I export my data?"' },
-  'onboarding · all effects': { src: ONBOARD,  input: '{ "id": "cust_42", "amount": 15000 }' },
-};
+/* The examples menu: every examples/*.flow, generated into examples.js by
+ * web/build.sh, so the playground runs the same files the repository ships. */
+const TEMPLATES = EXAMPLES;
+const SAMPLE = TEMPLATES.triage.src;
 const WS_KEY = 'flow.playground.v1';
 
 /* A workspace shared via the URL (#w=<base64 json>). */
@@ -360,7 +300,7 @@ var bootWS = (function () {
   if (ws && location.hash) history.replaceState(null, '', location.pathname + location.search);
   if (!ws) { try { ws = JSON.parse(localStorage.getItem(WS_KEY) || 'null'); } catch (_) {} }
   $('src').value = (ws && ws.src) || SAMPLE;
-  if (ws && ws.input != null) $('input').value = ws.input;
+  $('input').value = (ws && ws.input != null) ? ws.input : TEMPLATES.triage.input;
   if (ws && ws.model) $('model').value = ws.model;
   $('template').innerHTML = '<option value="" disabled selected>examples…</option>' +
     Object.keys(TEMPLATES).map(k => `<option value="${k}">${k}</option>`).join('');
@@ -1085,7 +1025,7 @@ function flash(btn, label) {
 }
 function loadTemplate(name) {
   const t = TEMPLATES[name]; if (!t) return;
-  $('src').value = t.src; $('input').value = t.input;
+  $('src').value = t.src; $('input').value = t.input; paintEditor();
   toolImpls = {}; toolValid = {}; toolDirty = {}; renderedSig = ''; modelCache = {};   /* fresh cards + model cache for the new flow */
   runs = []; baselineRun = -1; renderHistory();                       /* a different flow: drop old runs */
   compileOnly(); saveWS();                                            /* show it; user clicks Run to execute */

@@ -1,7 +1,9 @@
 /* web/verify.js — node smoke test for the WASM playground modules.
  *
  * Run after web/build.sh (CI does both). Compiles examples/triage.flow through
- * flowc.wasm and runs it through flowd.wasm, asserting the known outputs. Exits
+ * flowc.wasm and runs it through flowd.wasm, asserting the known outputs, then
+ * checks that web/examples.js matches examples/ and that every example in it
+ * compiles and runs with its input. Exits
  * non-zero on any mismatch, so a regression in the glue, stub host, or build
  * fails CI rather than silently shipping a broken playground.
  */
@@ -39,6 +41,28 @@ function check(label, got, want) {
 
   check('triage(750)', run(r.ir, '750').out, '2');
   check('triage(50)',  run(r.ir, '50').out,  '1');
+
+  /* The examples menu is generated from examples/ (web/gen_examples.js), and
+   * index.html holds no flow of its own. Every example compiles and runs (or
+   * suspends) on its input. */
+  check('index.html declares no inline example flows',
+        /^\s*tool\s+\w+\(/m.test(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8')), false);
+  const generated = require('./gen_examples.js').generate();
+  check('web/examples.js matches examples/ (run web/build.sh)',
+        fs.readFileSync(path.join(__dirname, 'examples.js'), 'utf8') === generated, true);
+  const EXAMPLES = require('./examples.js');
+  for (const [name, ex] of Object.entries(EXAMPLES)) {
+    const x = compile(ex.src);
+    if (x.err) { check(`example ${name} compiles`, x.err, null); continue; }
+    globalThis.flowdServeTool = () => null;
+    const before = d.ccall('flow_suspension_token', 'string', [], []) || '';
+    const p = d.ccall('flow_run_hosted', 'number', ['string', 'string', 'string'], [x.ir, ex.input, '/ex_' + name]);
+    const out = p ? d.UTF8ToString(p) : null; if (p) d._free(p);
+    const tok = p ? '' : d.ccall('flow_suspension_token', 'string', [], []) || '';
+    const suspended = tok !== '' && tok !== before;
+    check(`example ${name} runs on its input`, out !== null || suspended, true);
+  }
+  globalThis.flowdServeTool = undefined;
 
   const e = compile('flow choose([int]) -> [int] {\n  it | select nope\n}\n');
   check('bad program reports E124', /E124/.test(e.err || ''), true);

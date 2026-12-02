@@ -53,12 +53,13 @@
 - `flowd-<version>.tgz`, attached to a release, is the TypeScript binding packed for npm; it installs outside a checkout with `FLOWD_PREFIX` and is not published to npm.
 - `vscode-flow` adds syntax highlighting for `.flow` files and a `flowc` problem matcher; `install.sh --errors` writes a compile task into a workspace.
 - `web/` is a playground that compiles and runs Flow in the browser with WebAssembly builds of `flowc` and `flowd`; tools are stubs, as in `flowd run`.
+- The playground's examples menu is built from `examples/` by `web/build.sh`; each example runs on the `--input` in its header comment.
 
 ### Documentation
 
 - Manual pages for the two commands, the C API, the language, the IR and the trace format are under `doc/`.
 - `doc/guides/troubleshooting.md` covers build, compile and run errors.
 - `doc/guides/` also holds the building, using and reproducibility guides; the README says what Flow is for and what it will not do.
-- `examples/README.md` walks through three programs, ending with a loan decision that uses a lookup, a model call and a mutation.
+- `examples/README.md` walks through five programs, from a flow with no tools to a loan decision and a human approval gate.
 - `doc/guides/releasing.md` says how a tag becomes a GitHub release and a PyPI upload.
 - `CONTRIBUTING.md` says how to build, test and send a change; `SECURITY.md` says how to report a problem privately.
