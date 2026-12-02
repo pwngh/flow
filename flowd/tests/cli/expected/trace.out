@@ -1,0 +1,26 @@
+flow       adjudicate
+execution  exec_1970_01_01_abcdef
+status     complete
+elapsed    0 ms
+tokens     0 in, 0 out
+cost       0.0000 cents
+steps      5
+
+n0  input  pure  0 ms
+    output  {"amount":750,"id":"C-17"}
+
+n1  tool_call  deterministic  tool lookup_policy  0 ms
+    inputs  {"id":"C-17"}
+    output  {"active":false,"limit":0}
+
+n2  model_call  model  model risk-v1 (flowd-stub)  0 ms
+    inputs  {"amount":750}
+    output  {"flagged":false,"score":0}
+    tokens  0 in, 0 out, 0.0000 cents
+
+n3  tool_call  mutation  tool record_decision  0 ms
+    inputs  {"id":"C-17","score":0}
+    output  false
+
+n4  output  pure  0 ms
+    output  2

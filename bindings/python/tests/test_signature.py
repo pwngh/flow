@@ -106,6 +106,22 @@ def test_parameters_the_ir_does_not_pass_are_fine_when_optional(tmp_path):
             assert rt.run({"id": "ok", "amount": 1})["score"] == 750
 
 
+def test_a_positional_only_parameter_fails_at_registration(tmp_path):
+    # The runtime passes arguments by name, so `id` here can never be given.
+    def credit_check(self, id: str, /) -> int:
+        return 750
+
+    assert "(id: ?) -> int" in rejected(tmp_path, credit_check)
+
+
+def test_a_defaulted_positional_only_parameter_is_fine(tmp_path):
+    def credit_check(self, bureau="main", /, *, id):
+        return 750
+
+    with Runtime(host(credit_check), trace_dir=str(tmp_path)) as rt:
+        assert rt.run({"id": "ok", "amount": 1})["score"] == 750
+
+
 def test_a_wrapped_method_is_checked_by_its_own_parameters(tmp_path):
     store = MemoryStore()
 

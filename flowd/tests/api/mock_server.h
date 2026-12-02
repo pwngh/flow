@@ -53,6 +53,12 @@ typedef struct {
 
 const mock_capture_t *mock_server_captured(mock_server_t *m);
 
+/* Wait until the server has answered its one client. A test whose
+ * client is another process calls this before mock_server_captured,
+ * so the capture is read only after the server thread has finished
+ * writing it. Blocks until a client has connected. */
+void mock_server_wait(mock_server_t *m);
+
 /* Stop and free. Joins the server thread; safe to call from any
  * thread but only once. */
 void mock_server_stop(mock_server_t *m);

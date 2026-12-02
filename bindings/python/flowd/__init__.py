@@ -152,7 +152,12 @@ def _signature_of(tool, method):
         items.append(f"{declared['name']}: {claimed or declared['type']}")
     for p in params:
         required = p.default is P.empty and p.kind is not P.VAR_POSITIONAL
-        if p.kind is P.POSITIONAL_ONLY or (p.name in by_name and required):
+        if p.kind is P.POSITIONAL_ONLY:
+            # The runtime passes arguments by name only, so a required
+            # positional-only parameter can never be given one.
+            if required:
+                items.append(f"{p.name}: ?")
+        elif p.name in by_name and required:
             items.append(f"{p.name}: {_annotation_type(p.annotation) or '?'}")
     returns = _annotation_type(sig.return_annotation) or tool["output"]
     return f"({', '.join(items)}) -> {returns}"
@@ -595,7 +600,10 @@ class Runtime:
         or ``replay`` wrote, or ``None`` if that call wrote no trace.
 
         The record is ``<trace_dir>/<flow>/<execution_id>``. A suspended or
-        failed run reports its record too; a resume reports the new one.
+        failed run reports its record too; a resume reports the new one. A
+        call this binding refuses before it reaches the runtime, such as
+        ``replay`` without ``flow`` on a runtime with several flows, leaves
+        the value unchanged.
         """
         self._check_open()
         out = _lib.flowd_last_execution_id(self._rt)

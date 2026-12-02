@@ -105,10 +105,12 @@ stays usable, so the host can correct the decision.  When it fails
 after a step past the gate started (a tool after the gate fails)
 the token is spent too: a retry would run that step again and repeat
 its effects.  The failed resume's trace records what ran.  If
-the process dies in the middle of a resume the claim stays; remove
+the process dies in the middle of a resume the claim stays.  Remove
 the
 .I .resumed
-file to release the token.
+file to release the token only when no step after the gate started:
+such a step may have had its effect before the process died, and the
+interrupted trace may not show it.
 .SH RESUMPTION PROTOCOL
 The runtime's resume API,
 .BR flowd_resume (3),

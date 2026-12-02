@@ -1,0 +1,9 @@
+runs replayed        3
+runs changed         0
+runs output changed  0
+runs failed          0
+runs skipped         2
+
+skipped runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa4  status is 'suspended', not 'complete'
+  tests/cli/work/many/other/exec_1970_01_01_aaaaa5  flow 'other' is not in this IR

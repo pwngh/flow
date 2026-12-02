@@ -1,0 +1,14 @@
+runs replayed        0
+runs changed         0
+runs output changed  0
+runs failed          3
+runs skipped         2
+
+failed runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa1  {"severity":"error","id":"R157","file":"","message":"call: replay: re-derived input for node 'n3' differs from the recorded input; the recorded output cannot be reused for changed inputs"}
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa2  {"severity":"error","id":"R157","file":"","message":"call: replay: re-derived input for node 'n3' differs from the recorded input; the recorded output cannot be reused for changed inputs"}
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa3  {"severity":"error","id":"R157","file":"","message":"call: replay: re-derived input for node 'n3' differs from the recorded input; the recorded output cannot be reused for changed inputs"}
+
+skipped runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa4  status is 'suspended', not 'complete'
+  tests/cli/work/many/other/exec_1970_01_01_aaaaa5  flow 'other' is not in this IR
