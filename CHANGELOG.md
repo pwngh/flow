@@ -43,6 +43,8 @@
 - `flow` is the command `pwngh-flow` installs (`flow --version`, `flow --help`); the C runtime's command stays `flowd`.
 - `read_session` (`flowd.session`) reads a `flow-session(5)` file and reports it `sealed`, `incomplete` or `invalid`; the seal must match a keyed hash chain over every event.
 - `flow gateway` forwards Anthropic Messages API calls from 127.0.0.1 to `--upstream` byte for byte, streaming as bytes arrive; it numbers and hash-chains every event per agent session, copies it to the recorder socket without waiting, and seals each session when it is idle for 30 minutes or the gateway stops.
+- `python -m flowd.proxy.stdio --server <name> -- <command>` runs a stdio MCP server behind a proxy that passes every line through unchanged (MCP 2025-11-25) and copies it to a recorder socket without waiting on it.
+- `flowd.proxy.record` writes those copies to a view-only record under `FLOW_HOME/proxy/`: tool lists with their four hints as given, and each tool call with its arguments and result; it is never merged into a session.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
