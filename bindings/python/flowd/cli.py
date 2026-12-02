@@ -119,6 +119,12 @@ def _sessions(args: argparse.Namespace) -> int:
     return 0
 
 
+def _view(args: argparse.Namespace) -> int:
+    from .viewer.server import run
+
+    return run(args.port)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flow",
@@ -163,6 +169,11 @@ def build_parser() -> argparse.ArgumentParser:
     ses.add_argument("--limit", type=int, default=50)
     ses.add_argument("--json", action="store_true", help="print JSON")
     ses.set_defaults(func=_sessions)
+
+    summary = "Show recorded sessions in the browser, on this machine only."
+    view = commands.add_parser("view", help=summary, description=summary)
+    view.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: a free one)")
+    view.set_defaults(func=_view)
     return parser
 
 

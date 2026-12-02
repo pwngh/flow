@@ -269,6 +269,13 @@ def sessions(home: Path, *, status: str | None = None, user: str | None = None,
         return [dict(r) for r in db.execute(sql, (*args, limit))]
 
 
+def find(home: Path, file: str) -> dict | None:
+    """The session row of one file, or None if the index does not know it."""
+    with _reading(home) as db:
+        row = db.execute("SELECT * FROM sessions WHERE file = ?", (file,)).fetchone()
+        return dict(row) if row else None
+
+
 def chains_of(home: Path, file: str) -> list[dict]:
     with _reading(home) as db:
         return [dict(r) for r in db.execute("SELECT * FROM chains WHERE file = ? ORDER BY first_n", (file,))]
