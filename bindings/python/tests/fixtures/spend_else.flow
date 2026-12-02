@@ -1,0 +1,10 @@
+tool ask(q: string) -> string
+  effect model("m1")
+
+tool notify(what: string) -> bool
+  effect mutation
+
+flow spend_else(string) -> bool {
+  a = try ask(it) else it
+  notify(a)
+}

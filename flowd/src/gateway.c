@@ -17,7 +17,9 @@
  *     elapsed_ms, tokens, and cost are all added to the running totals
  *     (tokens/cost come from metrics-reporting adapters, 0 otherwise).
  *     The executor passes the runtime's budget when flowd_set_budget
- *     was called; cache hits are accounted too.
+ *     was called; cache hits are accounted too. After the call the
+ *     executor checks the totals with gateway_budget_overrun and stops
+ *     the run if this call pushed one past its limit.
  *
  * Base routing invariants preserved: adapters borrowed (host owns
  * storage), arena-allocated tables, non-thread-safe (one gateway
@@ -380,23 +382,30 @@ now_ms(void)
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
 }
 
-static bool
-budget_exceeded(const budget_t *b, const char **why)
+char *
+gateway_budget_overrun(const budget_t *b)
 {
-    if (!b) return false;
+    char buf[160];
+    if (!b) return NULL;
     if (b->tokens_limit > 0 && b->tokens_used > b->tokens_limit) {
-        if (why) *why = "tokens";
-        return true;
+        snprintf(buf, sizeof buf,
+                 "R161 budget exceeded: %" PRIu64 " tokens used, limit %"
+                 PRIu64, b->tokens_used, b->tokens_limit);
+    } else if (b->cost_cents_limit > 0 &&
+               b->cost_cents_used > b->cost_cents_limit) {
+        snprintf(buf, sizeof buf,
+                 "R161 budget exceeded: %.4f cost_cents used, limit %.4f",
+                 b->cost_cents_used, b->cost_cents_limit);
+    } else if (b->elapsed_ms_limit > 0 &&
+               b->elapsed_ms_used > b->elapsed_ms_limit) {
+        snprintf(buf, sizeof buf,
+                 "R161 budget exceeded: %" PRIu64 " elapsed_ms used, limit %"
+                 PRIu64, b->elapsed_ms_used, b->elapsed_ms_limit);
+    } else {
+        return NULL;
     }
-    if (b->cost_cents_limit > 0 && b->cost_cents_used > b->cost_cents_limit) {
-        if (why) *why = "cost_cents";
-        return true;
-    }
-    if (b->elapsed_ms_limit > 0 && b->elapsed_ms_used > b->elapsed_ms_limit) {
-        if (why) *why = "elapsed_ms";
-        return true;
-    }
-    return false;
+    char *msg = strdup(buf);
+    return msg ? msg : strdup("R161 budget exceeded");
 }
 
 char *
@@ -425,12 +434,10 @@ gateway_invoke(gateway_t *gw, const char *model_id,
      * executor: it recognizes a budget overrun and reports it under
      * its own diagnostic code rather than folding it into a generic
      * tool-failure (R101). */
-    const char *why = NULL;
-    if (budget_exceeded(budget, &why)) {
-        char buf[128];
-        snprintf(buf, sizeof buf,
-                 "R161 budget exceeded (%s)", why ? why : "?");
-        if (err_msg) *err_msg = strdup(buf);
+    char *over = gateway_budget_overrun(budget);
+    if (over != NULL) {
+        if (err_msg) *err_msg = over;
+        else free(over);
         return NULL;
     }
 

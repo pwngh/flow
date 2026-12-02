@@ -86,9 +86,9 @@ struct flowd_runtime {
     void             *redactor_ctx;
 
     /* Flow-level budget. When has_budget, the executor passes &budget
-     * to every gateway_invoke so token/cost/elapsed limits are enforced
-     * (R161 on excess) and usage accumulates. Reset at the start of
-     * each run so limits are per-run. */
+     * to every gateway_invoke so usage accumulates, and stops the run
+     * with R161 once a model call pushes a total past its limit. Reset
+     * at the start of each run so limits are per-run. */
     budget_t          budget;
     bool              has_budget;
 

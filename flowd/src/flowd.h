@@ -272,18 +272,24 @@ int flowd_set_redactor(flowd_runtime    *rt,
                        void             *user_ctx);
 
 /*
- * Set a cumulative budget for runs on this runtime. Each limit caps a
- * run's total across all model calls; a limit of 0 means "no limit" for
- * that dimension. Enforcement is a pre-call check against already-
- * accumulated usage using strict ">": the model call that first pushes
- * cumulative usage past a limit still completes (and is accounted and
- * cached); it is the NEXT model call whose pre-check fails with R161,
- * causing the run to return NULL (inspect flowd_last_error_json).
- * Consequently a run whose only model call by itself exceeds a limit
- * never trips the check and returns its output normally. Usage resets
- * at the start of each run, so the budget is per-run. Token/cost figures
- * come from metrics-reporting provider adapters; cached model calls
- * count too. Returns 0, or 150 on a NULL runtime.
+ * Set a per-run budget for runs on this runtime. Each limit caps a
+ * run's total across all its model calls: tokens (tokens_in plus
+ * tokens_out), cost in cents, and the time spent in model calls. A
+ * limit of 0 means no limit for that dimension.
+ *
+ * After each model call the runtime adds its usage to the run's totals.
+ * When a total goes past its limit (strictly greater), the run stops
+ * there: that call's node fails with R161, try/else does not catch it,
+ * no later step runs, and the run returns NULL. flowd_last_error_json
+ * names the limit, the total and the cap. The node keeps the usage it
+ * recorded, so the manifest's budget_summary counts what was spent.
+ *
+ * Usage resets at the start of each run, resume and replay. Token and
+ * cost figures come from provider adapters that report metrics
+ * (invoke_with_metrics); a model registered with flowd_register_model
+ * reports none. Cached model calls count too. Calling this again
+ * replaces the limits; all zeros removes them. Returns 0, or 150 on a
+ * NULL runtime.
  */
 int flowd_set_budget(flowd_runtime *rt,
                      uint64_t       tokens_limit,

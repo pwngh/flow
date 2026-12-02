@@ -198,7 +198,7 @@ typedef struct {
 
 /* R-codes for runtime failures. Callers pick the right code so
  * try/else can discriminate recoverable from unrecoverable failures
- * (only R101, R102, R130, R161 fall through). Programming-bug-shape
+ * (only R101, R102, R130 fall through). Programming-bug-shape
  * errors with no dedicated code use R155 as the catch-all. */
 static void
 exec_err(DiagStream *diag, const char *code, const char *json_path,
@@ -1301,10 +1301,12 @@ eval_try_else(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
     /* try/else catches only the recoverable
      * per-invocation runtime codes — R101 (tool call failed),
      * R102 (timeout, reserved — not yet emitted; kept here for
-     * forward-compatibility), R130 (retried-then-failed), and R161
-     * (budget exceeded). Programming-bug-shape codes propagate through
-     * try unchanged: this includes R155 (the structural/decode
-     * catch-all), R110, R140, R141, R150–R157, etc.
+     * forward-compatibility), and R130 (retried-then-failed).
+     * Programming-bug-shape codes propagate through try unchanged:
+     * this includes R155 (the structural/decode catch-all), R110,
+     * R140, R141, R150–R157, etc. So does R161 (budget exceeded): a
+     * spent budget stops the run, and an else arm must not carry on
+     * past it.
      *
      * We snapshot the diag-record index before evaluating the try
      * arm, then walk only the new entries to find their R-codes. If
@@ -1324,8 +1326,7 @@ eval_try_else(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
         bool is_recoverable =
             strcmp(id, "R101") == 0 ||   /* tool call failed            */
             strcmp(id, "R102") == 0 ||   /* timeout (reserved; see note)*/
-            strcmp(id, "R130") == 0 ||   /* retried, then failed        */
-            strcmp(id, "R161") == 0;     /* budget exceeded             */
+            strcmp(id, "R130") == 0;     /* retried, then failed        */
         if (!is_recoverable) { all_recoverable = false; break; }
     }
     if (!all_recoverable) {
@@ -1804,6 +1805,24 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
                                          impl->user_ctx);
         }
 model_result_check:;
+        /* The call is accounted, whether it returned or failed. If it
+         * pushed a total past its limit, the run stops here: R161
+         * replaces the result, or a failure try/else would catch, and
+         * the node keeps the usage it recorded so the manifest counts
+         * what was spent. A cancellation (R160) keeps its own code. */
+        bool catchable_failure = result_json == NULL && err_json != NULL
+            && strncmp(err_json, "R160", 4) != 0
+            && strncmp(err_json, "R161", 4) != 0;
+        if ((result_json != NULL || catchable_failure)
+            && ctx->rt->has_budget) {
+            char *over = gateway_budget_overrun(&ctx->rt->budget);
+            if (over != NULL) {
+                free(result_json);
+                result_json = NULL;
+                free(err_json);
+                err_json = over;
+            }
+        }
     } else if (ctx->replay && node_id != NULL) {
         /* Replay restores non-model nodes from the recorded trace:
          * Level 0 (pure) and Level 1 (deterministic) are restored for
@@ -1860,13 +1879,12 @@ model_result_check:;
          * node's error_msg and callers can distinguish failure shapes:
          *
          *   - "R161 ..."  budget overrun — a spent budget, not a tool
-         *                 that genuinely errored.
+         *                 that genuinely errored. try/else does not
+         *                 catch it, so the run stops.
          *   - "R130 ..."  model retried, then failed after N attempts.
          *
-         * All three of R161, R130, R101 are in try/else's recoverable
-         * set, so try/else catches this regardless of which path
-         * produced it. A bare tool failure with no recognized prefix
-         * falls through to R101. */
+         * R130 and R101 are in try/else's recoverable set. A bare tool
+         * failure with no recognized prefix falls through to R101. */
         if (err_json && strncmp(err_json, "R161", 4) == 0) {
             exec_err(ctx->diag, "R161", "call", "%s", err_json);
             free(err_json);

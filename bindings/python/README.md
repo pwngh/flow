@@ -102,6 +102,19 @@ Two lines, no `async` plumbing. The credential lives in the provider (the SDK
 reads `ANTHROPIC_API_KEY` from the environment), never in flow inputs.
 `json_schema_for(ir, type)` exposes the schema derivation on its own.
 
+Cap what a run may spend:
+
+```python
+rt.set_budget(tokens=50_000, cost_cents=200)
+```
+
+When a model call pushes a run's total past a limit, the run stops at that call
+and raises `FlowdError` with code `R161`. No later step runs, and `try ... else`
+does not catch it. The trace keeps that call's usage. Tokens and cost are
+counted from providers that report them, like the one above, and time is
+measured for every provider call; a model method on your class counts toward
+none of them.
+
 ## Replay a past decision against a new model, and diff
 
 This is the reason for recording everything: re-run a decision against a

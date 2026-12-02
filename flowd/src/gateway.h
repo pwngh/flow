@@ -20,14 +20,13 @@
  *   - retry wrapper honoring the IR's retry_policy_t (forever / count /
  *     backoff); `noretry:`-prefixed adapter errors skip retry
  *   - per-call usage metrics (tokens, cost) via invoke_with_metrics
- *   - flow-level budget enforcement: the executor threads the runtime's
+ *   - flow-level budget accounting: the executor threads the runtime's
  *     budget (set via flowd_set_budget) into every gateway_invoke, which
- *     aborts with R161 when a token/cost/elapsed limit is ALREADY
- *     exceeded. Enforcement is a pre-call check only; there is no
- *     post-call abort, so the budget is a soft cap. A single call whose
- *     usage pushes a running total past its limit still completes and is
- *     fully accounted; R161 is raised on the NEXT invocation. Cache hits
- *     are checked and counted against the budget the same way.
+ *     adds each call's usage to the running totals and refuses a call
+ *     with R161 when a limit is already exceeded. The executor checks
+ *     again after each model call (gateway_budget_overrun) and stops the
+ *     run when that call pushed a total past its limit. Cache hits are
+ *     checked and counted the same way.
  *
  * Notes / not yet here:
  *
@@ -165,6 +164,11 @@ typedef struct {
  *   out_meta receives per-call metadata. NULL = caller doesn't
  *           care.
  */
+/* If a limit in `b` is exceeded, return a heap-allocated message that
+ * starts with "R161" and names the limit, the total and the cap.
+ * Returns NULL when no limit is exceeded, or `b` is NULL. */
+char *gateway_budget_overrun(const budget_t *b);
+
 char *gateway_invoke(gateway_t           *gw,
                      const char          *model_id,
                      const char          *request_json,
