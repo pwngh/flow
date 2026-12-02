@@ -1663,9 +1663,12 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
      * original. The suspended node itself was handled above. Nodes after
      * it are new work: they skip this branch and run live below. */
     if (resume_is_history(ctx, node_id)) {
+        /* As in same-model replay, a model call's recorded input is not
+         * compared: a redactor may have rewritten the recorded request. */
         if (!restore_node(ctx, ctx->resume->original,
                           ctx->resume->original_dir, node_id, args_json,
-                          "resume", true, &result_json, &err_json)) {
+                          "resume", t->level != EFFECT_MODEL,
+                          &result_json, &err_json)) {
             free(args_json);
             return mk_err();
         }

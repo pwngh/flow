@@ -92,3 +92,22 @@ def test_replay_of_a_suspended_and_of_a_resumed_record(tmp_path, ir):
         # The resumed record replays; the decision and notify are restored.
         assert rt.replay(resumed, tmp_path / "rep") is True
     assert notified == ["ops"]
+
+
+def test_resume_with_a_redacted_model_step_before_the_gate(tmp_path, ir):
+    Gate = load_ir(ir("gate_model"))
+
+    class Impl(Gate):
+        def summarize(self, text):
+            return "summary of " + text
+
+        def await_human_approval(self, prompt):
+            return None
+
+    with Runtime(Impl(), trace_dir=str(tmp_path)) as rt:
+        rt.set_redactor(lambda data: data.replace(b"sk-secret", b"[REDACTED]"))
+        susp = rt.run("key sk-secret")
+        # The model step's recorded input differs from what resume
+        # re-derives, because the redactor rewrote it. Resume restores
+        # the step anyway, as same-model replay does.
+        assert susp.resume({"approver": "ops", "ok": True}) is True
