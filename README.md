@@ -58,7 +58,7 @@ flow onboard(Applicant) -> RiskDecision {
 
 It is a beta, and this is what stands behind it today:
 
-- `make test` passes 56 checks in `flowc` and 43 in `flowd`.
+- `make test` passes 72 checks in `flowc` and 43 in `flowd`.
 - CI builds both under GCC and Clang with `-std=c99 -pedantic -Wall -Wextra -Werror`, then runs them under AddressSanitizer, UBSan and TSan.
 - CI fuzzes the two parsers that read untrusted input, and checks that the IR and the traces come out byte for byte the same.
 - The Python binding has 99 tests. They include the MCP server driven by a real MCP client, in process and over stdio. These run locally and are not in CI yet.
