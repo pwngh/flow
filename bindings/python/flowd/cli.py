@@ -14,7 +14,6 @@ from . import __version__
 # Commands that later slices fill in. Each prints a plain message and exits 2
 # until then.
 _PLANNED = {
-    "recorder": "Write the gateway's copies to session files.",
     "agent": "Turn recording on or off for an agent (on, off, status).",
     "retention": "Delete session files older than the retention limit.",
 }
@@ -36,6 +35,12 @@ def _gateway(args: argparse.Namespace) -> int:
     return run(args.port, args.upstream)
 
 
+def _recorder(args: argparse.Namespace) -> int:
+    from .session.recorder import run
+
+    return run()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flow",
@@ -50,6 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
     gateway.add_argument("--upstream", default="https://api.anthropic.com",
                          help="where calls go (default https://api.anthropic.com)")
     gateway.set_defaults(func=_gateway)
+
+    summary = "Write the gateway's copies to session files."
+    commands.add_parser("recorder", help=summary, description=summary).set_defaults(func=_recorder)
 
     for name, summary in _PLANNED.items():
         sub = commands.add_parser(name, help=summary, description=summary)

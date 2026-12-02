@@ -66,8 +66,9 @@ def _recorded(headers, allowed) -> list[list[str]]:
 class Outbox:
     """A bounded queue of encoded messages, sent to the recorder socket."""
 
-    def __init__(self, path: Path, limit: int):
+    def __init__(self, path: Path, limit: int, upstream: str | None = None):
         self.path = Path(path)
+        self.upstream = upstream
         self.limit = limit
         self.size = 0
         self.dropped = 0
@@ -93,7 +94,8 @@ class Outbox:
         return True
 
     async def run(self) -> None:
-        hello = wire.encode({"type": "hello", "source": "gateway", "version": wire.VERSION})
+        hello = wire.encode({"type": "hello", "source": "gateway", "version": wire.VERSION,
+                             "upstream": self.upstream})
         while True:
             try:
                 _, writer = await asyncio.open_unix_connection(str(self.path))
@@ -159,7 +161,7 @@ class Gateway:
         self.upstream = upstream.rstrip("/")
         self._host = parts.netloc.encode("latin-1")
         self._key = key
-        self.outbox = Outbox(socket, outbox_bytes)
+        self.outbox = Outbox(socket, outbox_bytes, f"{parts.scheme}://{parts.netloc}")
         self.idle_seal = idle_seal
         self.sessions: dict[str, _Session] = {}
         self._client: httpx2.AsyncClient | None = None
