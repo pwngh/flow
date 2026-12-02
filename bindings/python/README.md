@@ -326,7 +326,10 @@ From v0.1.0 on, releases are on PyPI as `pwngh-flow`. The import name is
 ```sh
 pip install pwngh-flow
 python -c "import flowd"
+flow --version
 ```
+
+The package installs the `flow` command. The C runtime's command is `flowd`.
 
 The wheels cover Linux x86_64 (manylinux) and macOS arm64, for CPython 3.12
 and newer. The Linux wheel carries the OpenSSL library it needs. The macOS
