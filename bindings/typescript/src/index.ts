@@ -26,6 +26,14 @@ export {
 } from "./trace.js";
 
 export { jsonSchemaFor, normalizeIr, type IrDocument } from "./schema.js";
+export {
+  estimateCost,
+  loadPriceTable,
+  priceTableFromBytes,
+  type Cost,
+  type PriceTable,
+  type Usage,
+} from "./cost.js";
 export { secretRedactor } from "./redactors.js";
 export {
   anthropicProvider,

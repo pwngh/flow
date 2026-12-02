@@ -214,7 +214,7 @@ npm run build                               # tsc -> dist/ (incl. the flowd-code
 npm test                                    # node --test over test/
 ```
 
-Needs Node 20+, a C compiler, and `libflowd.a`. On macOS the addon links Homebrew
+Needs Node 22.18+, a C compiler, and `libflowd.a`. On macOS the addon links Homebrew
 `openssl@3` (libcrypto) and `curl` (libcurl); override the `-L` paths in
 `binding.gyp` for other layouts. `npm install` ships no prebuilt binary, so a
 consumer rebuilds from source.
