@@ -17,3 +17,6 @@ examples/traces/
 flowd/_flowd.c
 flowd/_flowd*.o
 flowd/_flowd*.so
+
+# The runtime sources the release workflow copies in for the sdist
+csrc/

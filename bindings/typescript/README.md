@@ -219,6 +219,15 @@ Needs Node 20+, a C compiler, and `libflowd.a`. On macOS the addon links Homebre
 `binding.gyp` for other layouts. `npm install` ships no prebuilt binary, so a
 consumer rebuilds from source.
 
+The package is not on npm. A release attaches it as `flowd-<version>.tgz`.
+Outside a checkout, set `FLOWD_PREFIX` to an absolute path that holds
+`lib/libflowd.a` and `include/flowd.h`, such as the release tarball unpacked:
+
+```sh
+tar -xzf flow-0.1.0-linux-x86_64.tar.gz
+FLOWD_PREFIX="$PWD/flow-0.1.0-linux-x86_64" npm install ./flowd-0.1.0.tgz
+```
+
 ## Notes & caveats
 
 - **Tool methods are synchronous** — they must *return* a value, not a Promise (a

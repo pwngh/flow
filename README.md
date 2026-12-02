@@ -151,6 +151,7 @@ With `--model`, `flowd rerun` and `flowd eval` run the model steps again on anot
 | [Using flowc, flowd and libflowd](doc/guides/using.md) | Compiling, running, replay and diff, with the C calls. |
 | [Reproducibility](doc/guides/reproducibility.md) | What is byte-identical, and what has to be pinned. |
 | [Troubleshooting](doc/guides/troubleshooting.md) | Build and runtime problems. |
+| [Releasing](doc/guides/releasing.md) | How a tag becomes a GitHub release and a PyPI upload. |
 | [Examples](examples/README.md) | Three programs to read and run, from `hello` to a loan decision with a lookup, a model call and a mutation. |
 | [Changelog](CHANGELOG.md) | What has changed. |
 | Man pages in `doc/` | `flow(7)`, `flow-effects(7)`, `flow-provenance(7)`, `flow-suspension(7)`, `flow(5)`, `flow-ir(5)`, `flow-trace(5)`, `flowc(1)`, `flowd(1)`, `libflowd(3)`. |
