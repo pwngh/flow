@@ -396,8 +396,10 @@ export class Runtime {
    * Resume a suspended flow. Writes a new trace; the original is untouched.
    * The runtime looks `token` up under this Runtime's `traceDir` and never
    * opens it as a path. A token resumes once: after a resume completes or
-   * suspends again, a second resume throws FlowdError with code R159. A
-   * resume that fails leaves the token usable.
+   * suspends again, a second resume throws FlowdError with code R159. So
+   * does one after a resume that failed once a step past the gate had
+   * started. A resume that fails before that (a decision of the wrong type)
+   * leaves the token usable.
    */
   resume(token: string, decision: unknown): unknown {
     this.checkOpen();

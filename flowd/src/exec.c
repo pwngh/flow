@@ -60,6 +60,7 @@ typedef struct {
     const char     *suspended_node; /* node_id to inject at */
     long            suspended_index; /* its position; see node_index */
     const char     *decision_json;  /* host's decision, raw JSON */
+    bool            ran_live;       /* a step after the gate was started */
 } exec_resume_t;
 
 #include <ctype.h>
@@ -1667,6 +1668,10 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
      * model outputs identical so node ids stay aligned with the
      * original. The suspended node itself was handled above. Nodes after
      * it are new work: they skip this branch and run live below. */
+    if (ctx->resume != NULL && !resume_is_history(ctx, node_id)) {
+        /* A retry of this resume would run this step again. */
+        ctx->resume->ran_live = true;
+    }
     if (resume_is_history(ctx, node_id)) {
         if (!restore_node(ctx, ctx->resume->original,
                           ctx->resume->original_dir, node_id, args_json,
@@ -3240,9 +3245,9 @@ flowd_resume_impl(flowd_runtime *rt,
 
     /* 4. A token resumes once. Claim it by creating the marker file
      *    with O_EXCL: of two resumes racing on one token, exactly one
-     *    creates it. The claim is dropped again below if this resume
-     *    fails, so a corrected decision can be sent with the same
-     *    token. */
+     *    creates it. The claim is dropped again below only if this
+     *    resume failed before any step after the gate started, so a
+     *    corrected decision can be sent with the same token. */
     {
         int fd = open(claim_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
         if (fd < 0) {
@@ -3276,8 +3281,10 @@ flowd_resume_impl(flowd_runtime *rt,
                        NULL, &resume_ctx,
                        out_json, out_suspension_token, diag);
 
-    if (st == EXEC_OK || st == EXEC_SUSPENDED) {
-        /* The token is spent. Note which record continued it. */
+    if (st == EXEC_OK || st == EXEC_SUSPENDED || resume_ctx.ran_live) {
+        /* The token is spent. Once a step after the gate has started, a
+         * retry would run it again and repeat its effects. Note which
+         * record continued the run. */
         FILE *fp = fopen(claim_path, "wb");
         if (fp) {
             fprintf(fp, "{\"resumed_as\": \"%s\"}\n",
