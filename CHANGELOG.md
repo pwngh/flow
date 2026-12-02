@@ -39,6 +39,7 @@
 - `Pending` (`flowd.serve`) parks a suspension token in a `Store` and resumes it from another process; `MemoryStore` and `FileStore` implement `Store`.
 - `mcp_server` (`flowd.contrib.mcp`, extra `mcp`, which needs `mcp` 2.1 or newer) serves each flow as one MCP tool; the schemas come from the flow's types, and `readOnlyHint` is false for a flow that can reach a `mutation`.
 - `flow_trace`, `flow_replay` and `flow_resume` are MCP tools that read a recorded run, re-execute it, and resume a suspended one.
+- `flow` is the command `pwngh-flow` installs (`flow --version`, `flow --help`); the C runtime's command stays `flowd`.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.

@@ -20,9 +20,15 @@ dependencies = ["cffi >= 1.16"]
 test = ["pytest >= 7", "setuptools >= 64"]  # setuptools: the build tests run setup.py
 anthropic = ["anthropic >= 0.40"]  # for flowd.contrib.anthropic
 mcp = ["mcp >= 2.1"]              # for flowd.contrib.mcp and mcp_tools
+gateway = ["uvicorn >= 0.31", "httpx2 >= 2.10"]  # for flow gateway
+replay = ["anthropic >= 0.40"]    # for flow replay
+
+[project.scripts]
+flow = "flowd.cli:main"
 
 [project.urls]
 Repository = "https://github.com/pwngh/flow"
 
-[tool.setuptools]
-packages = ["flowd", "flowd.contrib"]
+# Every package under flowd/ ships, so a new subpackage cannot be left out.
+[tool.setuptools.packages.find]
+include = ["flowd", "flowd.*"]
