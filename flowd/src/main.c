@@ -617,9 +617,13 @@ cmd_rerun(int argc, char **argv)
     int rc;
 
     /* <original>/../.. is the root the original was written under.
-     * Writing the new trace there could put it in the original's own
-     * directory when execution ids are pinned. */
+     * When FLOWD_EXECUTION_ID_SUFFIX pins execution ids (6 bytes or
+     * more, as the trace writer requires), a new trace there can get
+     * the original's own directory and replace it. Unpinned ids carry
+     * a fresh random suffix. */
     char *orig_root = path_join(original, "../..");
+    const char *pin = getenv("FLOWD_EXECUTION_ID_SUFFIX");
+    bool pinned = pin != NULL && strlen(pin) >= 6u;
 
     if (flow == NULL) {
         rc = 2;
@@ -627,9 +631,11 @@ cmd_rerun(int argc, char **argv)
         fprintf(stderr, "flowd rerun: the trace records flow '%s', which "
                         "%s does not declare\n", flow, ir_path);
         rc = 1;
-    } else if (orig_root != NULL && same_dir(orig_root, trace_dir)) {
+    } else if (pinned && orig_root != NULL && same_dir(orig_root, trace_dir)) {
         fprintf(stderr, "flowd rerun: --trace-dir %s holds the original "
-                        "trace; pick another directory\n", trace_dir);
+                        "trace and FLOWD_EXECUTION_ID_SUFFIX is set, so the "
+                        "new trace could replace it; pick another "
+                        "directory\n", trace_dir);
         rc = 2;
     } else if (model != NULL
                && cli_register_provider(rt, "rerun", model, &provider) != 0) {
