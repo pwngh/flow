@@ -266,12 +266,15 @@ linkable (macOS defaults to Homebrew `openssl@3` / `curl`; override with
 
 ## Notes & caveats
 
-- **Synthesis checks names, not signatures.** `abc` enforces that every tool
-  method exists — not its arity, types, or return type — and today's `libflowd`
-  accepts a tool's `signature` but does not validate it (`R153` is reserved,
-  unchecked). Effect levels come from the IR, not the method bodies. Want
-  conformance checks? Compare each method's `inspect.signature` to the IR
-  yourself.
+- **Signatures are checked at registration.** `abc` enforces that every tool
+  method exists. `Runtime` then tells `libflowd` what each method takes and
+  returns, and `libflowd` compares that with the IR: a method that lacks an IR
+  parameter, misnames one, or requires one the IR never passes raises
+  `FlowdRegistrationError` (`R153`) when the `Runtime` is built, not mid-run.
+  Parameters or returns annotated `str`, `int`, `float`, `bool` or a `list` of
+  those are checked against the IR's types too; other annotations and
+  unannotated parameters are not. Parameters with defaults and `**kwargs` are
+  fine. Effect levels come from the IR, not the method bodies.
 - **`impl_version`** (set on the class or via `Runtime(..., impl_version=...)`)
   is threaded through registration, but the current `libflowd` build does not
   yet persist it into trace artifacts.

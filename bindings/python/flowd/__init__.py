@@ -8,8 +8,10 @@ a concrete subclass and writes traces). See the README for usage.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
+import typing
 from abc import ABC, abstractmethod
 
 from .redactors import secret_redactor
@@ -93,6 +95,67 @@ _REGISTER_CODES = {
     152: "R152 no tool of this name in the IR",
     153: "R153 signature mismatch with the IR",
 }
+
+
+# Python annotation -> Flow primitive. Only these are claimed; any other
+# annotation says nothing about the Flow type.
+_ANNOTATION_TYPE = {
+    str: "string", int: "int", float: "float", bool: "bool",
+    "str": "string", "int": "int", "float": "float", "bool": "bool",
+}
+
+
+def _annotation_type(annotation):
+    """The Flow type a Python annotation names, or None if it names none."""
+    try:
+        known = _ANNOTATION_TYPE.get(annotation)
+    except TypeError:  # unhashable annotation
+        known = None
+    if known:
+        return known
+    if typing.get_origin(annotation) is list:
+        args = typing.get_args(annotation)
+        inner = _annotation_type(args[0]) if len(args) == 1 else None
+        return f"[{inner}]" if inner else None
+    return None
+
+
+def _signature_of(tool, method):
+    """What ``method`` accepts and returns, written as a Flow signature.
+
+    The runtime compares it with the IR's declaration of ``tool`` and refuses
+    the registration with R153 if they differ. The runtime calls the method
+    with one keyword argument per IR parameter, so the signature lists, in the
+    IR's order, the IR parameters the method can take by name, then any other
+    parameter the method requires. A method that lacks a parameter, or needs
+    one the IR never passes, therefore has the wrong number of items. A
+    parameter or return annotated ``str``, ``int``, ``float``, ``bool`` or a
+    ``list`` of those is declared as that type; anything else is left as the
+    IR has it. Returns None when the method cannot be inspected.
+    """
+    try:
+        sig = inspect.signature(method)
+    except (TypeError, ValueError):
+        return None
+    P = inspect.Parameter
+    params = list(sig.parameters.values())
+    takes_any = any(p.kind is P.VAR_KEYWORD for p in params)
+    by_name = {
+        p.name: p for p in params if p.kind in (P.POSITIONAL_OR_KEYWORD, P.KEYWORD_ONLY)
+    }
+    items = []
+    for declared in tool.get("input", []):
+        p = by_name.pop(declared["name"], None)
+        if p is None and not takes_any:
+            continue  # the method cannot be given this argument
+        claimed = _annotation_type(p.annotation) if p is not None else None
+        items.append(f"{declared['name']}: {claimed or declared['type']}")
+    for p in params:
+        required = p.default is P.empty and p.kind is not P.VAR_POSITIONAL
+        if p.kind is P.POSITIONAL_ONLY or (p.name in by_name and required):
+            items.append(f"{p.name}: {_annotation_type(p.annotation) or '?'}")
+    returns = _annotation_type(sig.return_annotation) or tool["output"]
+    return f"({', '.join(items)}) -> {returns}"
 
 
 def _camel(stem):
@@ -242,10 +305,11 @@ class Runtime:
             cb = _ffi.callback("flowd_tool_fn", self._make_callback(method))
             self._keepalive.append(cb)
 
-            # The runtime accepts but does not validate the signature
-            # (it is (void)-discarded in libflowd; reserved for a future
-            # R153), so we pass NULL rather than reconstructing it.
-            sig = _ffi.NULL
+            # Declare what the method accepts and returns. The runtime
+            # checks it against the IR and answers R153 on a mismatch, so a
+            # method with the wrong parameters fails here, not mid-run.
+            declared = _signature_of(tool, method)
+            sig = declared.encode("utf-8") if declared else _ffi.NULL
             ver = (
                 self._impl_version.encode("utf-8")
                 if self._impl_version
@@ -270,10 +334,12 @@ class Runtime:
                     cb, ver, _ffi.NULL,
                 )
             if rc != 0:
+                detail = _REGISTER_CODES.get(rc, f"code {rc}")
+                if rc == 153:
+                    # The runtime leaves a message with both signatures.
+                    detail = f"{detail}: {self._last_error('').message}"
                 raise FlowdRegistrationError(
-                    f"registering '{name}': "
-                    f"{_REGISTER_CODES.get(rc, f'code {rc}')}",
-                    code=str(rc),
+                    f"registering '{name}': {detail}", code=str(rc)
                 )
 
     def _make_callback(self, method):
