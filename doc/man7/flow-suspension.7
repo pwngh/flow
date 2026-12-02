@@ -80,7 +80,17 @@ linked to the original by the
 .B resumed_from
 manifest field and by per-node
 .B replay_of
-cross-references on every node of the resumed run.
+cross-references on the nodes it takes from the original.
+.PP
+The resumed execution has three parts.  Steps that ran before the
+gate are restored from the suspended trace: no tool is called
+again, so a mutation is not repeated, and a failure that a
+.B try/else
+caught is restored as the same failure.  The gate takes the
+decision as its output.  Steps after the gate run live, exactly as
+they would in an uninterrupted run, and the resumed trace records
+every node through to the output.  If a later step is another gate,
+the resumed execution suspends there and returns a new token.
 .PP
 The original suspended trace is unchanged.  Its manifest stays
 .BR "\(dqstatus\(dq: \(dqsuspended\(dq"

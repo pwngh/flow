@@ -69,6 +69,7 @@ run_api_test "api/test_anthropic"             tests/api/test_anthropic
 run_api_test "api/test_budget_cancel"         tests/api/test_budget_cancel
 run_api_test "api/test_replay_restore"        tests/api/test_replay_restore
 run_api_test "api/test_execution_id"          tests/api/test_execution_id
+run_api_test "api/test_resume_after_gate"     tests/api/test_resume_after_gate
 
 # ---------------------------------------------------------------------
 # IR fixture tests — diff stdout/stderr/exit against sidecars.

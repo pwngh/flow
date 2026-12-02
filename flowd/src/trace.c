@@ -1122,6 +1122,21 @@ trace_reader_invocation_output(const trace_reader_t *r,
 }
 
 char *
+trace_reader_node_error(const trace_reader_t *r, const char *node_id)
+{
+    if (!r || !node_id) return NULL;
+    cJSON *node = trace_reader_node(r, node_id);
+    if (!node) return NULL;
+    char *out = NULL;
+    cJSON *errs = cJSON_GetObjectItemCaseSensitive(node, "errors");
+    cJSON *msg  = cJSON_IsObject(errs)
+        ? cJSON_GetObjectItemCaseSensitive(errs, "message") : NULL;
+    if (cJSON_IsString(msg)) out = strdup(cJSON_GetStringValue(msg));
+    cJSON_Delete(node);
+    return out;
+}
+
+char *
 trace_reader_invocation_inputs(const trace_reader_t *r,
                                const char *node_id,
                                size_t invocation_idx)

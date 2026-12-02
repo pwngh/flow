@@ -211,7 +211,16 @@ original recorded.  Returns the replay's output JSON on success
 carries a
 .B replay_of
 cross-reference pointing at the corresponding node in the
-original.
+original.  A suspension node in the record is restored with its
+recorded decision.  A record whose status is
+.B suspended
+has no decision and no output, so it cannot be replayed: the call
+fails with
+.BR R158 .
+Resume it, then replay the resumed record.
+.I new_trace_dir
+must name a directory the runtime can write; replay restores nodes
+through the trace it writes.
 .TP
 .B flowd_resume
 Resume a suspended flow.  The runtime writes a new trace
@@ -224,6 +233,10 @@ restored nodes, the suspended node, and the synthesized input and
 output nodes; nodes that run live after the suspension point do not
 carry
 .BR replay_of .
+Steps before the suspension are not run again: a mutation is not
+repeated, and a failure that
+.B try/else
+caught is restored as the same failure.  Steps after it run live.
 The original suspended trace is unchanged.  See
 .BR flow-suspension (7)
 and
@@ -347,7 +360,10 @@ for a budget overrun (see
 and
 .B R157
 for a replay or resume that cannot proceed because a node's
-re-derived input no longer matches the recorded input.
+re-derived input no longer matches the recorded input,
+and
+.B R158
+for a replay of a record that is still suspended.
 .B R155
 is the runtime's generic catch-all for runtime-error conditions
 that have no dedicated code of their own.  Thus
