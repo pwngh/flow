@@ -14,7 +14,7 @@
 #                from C, or via the Python and TypeScript bindings.
 #   flowd        The CLI binary. Links statically against libflowd.a.
 #                Surface: --version, --help, plus the run, trace,
-#                rerun, replay and diff subcommands and the test-only
+#                rerun, eval, replay and diff subcommands and the test-only
 #                --load-ir, all wired through libflowd's public API.
 #
 # To build from a clean checkout:
