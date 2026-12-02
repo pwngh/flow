@@ -1,168 +1,168 @@
-# flow
+<div align="center">
 
-Flow is a small declarative language for typed agent
-workflows, a C99 compiler that emits a JSON intermediate
-representation, and a C99 runtime that executes the IR and
-records the inputs, intermediate values, model identities, and
-outputs of every step.
+<img src="doc/assets/flow.png" width="340" alt="flow">
 
-The point of recording all of that is to
-let a third party reconstruct, after the fact, why a given
-decision came out the way it did — and to re-execute the same
-decision against a different model with the inputs captured the
-first time, producing a diff against the original outcome.
+**Agent workflows you can audit and replay.**
 
-The compiler, the runtime, the Python and TypeScript bindings, and the VS Code extension all share a diagnostic format, a JSON IR schema, and a fixture corpus, so they live in one tree. A language server and a trace UI are planned and will join the same tree. They release on independent cadences; the IR schema is the seam.
+Write the workflow as a small typed program. Flow records what every step<br>
+received and produced, and can run the same decision again on another model<br>
+without repeating a side effect.
 
-## Quickstart
+[![ci](https://github.com/pwngh/flow/actions/workflows/ci.yml/badge.svg)](https://github.com/pwngh/flow/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![C99](https://img.shields.io/badge/C-99-555)
+![runs on Linux and macOS](https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS-8a6846)
 
-```sh
-./build.sh                                       # build + test flowc and flowd
-flowc/flowc examples/hello.flow -o /tmp/hello.ir.json   # compile a flow to IR
-flowd/flowd run /tmp/hello.ir.json --input 16          # run it -> 42
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Commands](#commands) · [What it will not do](#what-it-will-not-do) · [Docs](#docs) · [Playground](https://pwngh.github.io/flow/)
+
+</div>
+
+<p align="center">
+  <img src="doc/assets/demo.svg" width="820" alt="A terminal: hello.flow is compiled and run and prints 42, then a recorded decision is replayed on another model and the diff lists the two steps that changed">
+</p>
+<p align="center"><sub>Real output. The first run is <code>examples/hello.flow</code>; the replay is the <code>score</code> fixture from the Python binding's tests.</sub></p>
+
+## What this is
+
+Flow is a language, a compiler and a runtime in one repository:
+
+- **The language** describes an agent workflow as typed steps. Each tool a step calls declares its effect: a lookup, a model call, or a change to the outside world.
+- **`flowc`** compiles a `.flow` file into a JSON program, the IR.
+- **`flowd`** runs the IR and writes a trace: the inputs, output and model of every step.
+
+Python and TypeScript bindings wrap the same runtime, so a host writes only the tools. The Python binding can also serve any flow to MCP clients.
+
+```flow
+type Applicant    = { id: string, email: string, amount: int }
+type CreditReport = { score: int, history_years: int }
+type RiskDecision = { approve: bool, band: string, rationale: string }
+
+tool fetch_credit(id: string) -> CreditReport
+  effect deterministic
+tool assess_risk(report: CreditReport, amount: int) -> RiskDecision
+  effect model("claude-underwriter-v1")
+tool notify_applicant(email: string, band: string) -> bool
+  effect mutation
+
+flow onboard(Applicant) -> RiskDecision {
+  report   = fetch_credit(it.id)
+  decision = assess_risk(report, it.amount)
+  sent     = notify_applicant(it.email, decision.band)
+  decision
+}
 ```
 
-That is the whole loop: **source → `flowc` → IR → `flowd run` →
-output (and a recorded trace)**. New to Flow? Browse
-[`examples/`](examples/). Prerequisites and per-subproject builds
-are below.
+## Does it actually work?
+
+It is a beta, and this is what stands behind it today:
+
+- `make test` passes 72 checks in `flowc` and 43 in `flowd`.
+- CI builds both under GCC and Clang with `-std=c99 -pedantic -Wall -Wextra -Werror`, then runs them under AddressSanitizer, UBSan and TSan.
+- CI fuzzes the two parsers that read untrusted input, and checks that the IR and the traces come out byte for byte the same.
+- The Python binding has 99 tests. They include the MCP server driven by a real MCP client, in process and over stdio. These run locally and are not in CI yet.
+
+The limits are under [What it will not do](#what-it-will-not-do).
+
+## Why it is different
+
+- **Effects are declared.** Every tool says whether it is deterministic, a model call or a mutation. The compiler carries that into the IR, so the runtime knows which steps touch the outside world.
+- **Every step is recorded.** A trace holds each step's inputs and output, the model that answered, token counts, and hashes of the program, the input and the result.
+- **Replay never repeats a side effect.** A replay restores mutations from the record. Only the model steps run again, on the inputs they saw the first time.
+- **Same input, same bytes.** The IR is byte-deterministic. Traces are byte-identical once the clock and the id suffix are pinned.
+- **One runtime, several hosts.** C, Python and TypeScript all drive the same `libflowd`, and read the same IR and the same traces.
+- **Plain C99.** The compiler and the runtime need a C compiler, flex, bison, libcurl and libcrypto.
+
+## Quick start
+
+```sh
+git clone https://github.com/pwngh/flow && cd flow
+./build.sh                                        # builds and tests flowc, then flowd
+flowc/flowc examples/hello.flow -o /tmp/hello.ir.json
+flowd/flowd run /tmp/hello.ir.json --input 16     # -> 42
+```
+
+That run also wrote a trace under `traces/hello/`. To try the language without building anything, use the [playground](https://pwngh.github.io/flow/), which compiles and runs Flow in the browser.
+
+To run a flow with real tools, pick a binding:
+
+- [Python](bindings/python/README.md): `load_ir`, `Runtime`, replay and diff, a Claude provider, and the MCP server.
+- [TypeScript](bindings/typescript/README.md): the same runtime through N-API, with generated types.
+
+## Works with
+
+| | |
+|---|---|
+| **Systems** | Linux and macOS, on x86_64 and arm64. |
+| **Hosts** | C through `libflowd`, Python 3.10 or newer, and Node through the TypeScript binding. |
+| **Models** | Any model, through a provider the host registers. A Claude provider ships with both bindings. |
+| **MCP** | The Python binding serves each flow as one MCP tool. See [Serve a flow to MCP clients](bindings/python/README.md#serve-a-flow-to-mcp-clients). |
+| **Editors** | VS Code syntax highlighting, in `vscode-flow/`. |
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[".flow source"] --> B["flowc"]
+  B --> C["IR<br>(JSON)"]
+  C --> D["flowd<br>+ your tools"]
+  D --> E["trace"]
+  E --> F["replay on<br>another model"]
+  F --> G["diff"]
+  E --> G
+```
+
+1. **Write** the workflow: types, tools with their effects, and flows that bind one step to the next.
+2. **Compile** it with `flowc`. Type errors stop here, each with a numbered diagnostic.
+3. **Run** the IR with `flowd`. The flow's own logic runs in the runtime. The tools are yours, registered by a host.
+4. **Record.** Each run writes `traces/<flow>/<execution id>/` with a manifest and one file per step.
+5. **Replay** a recorded run. With no model named, every step is restored and the result must match. With a model named, only the model steps run again.
+6. **Diff** the two traces to see which steps changed and how.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `flowc file.flow -o file.ir.json` | Compiles a flow to IR. |
+| `flowd run file.ir.json [--flow NAME] [--input JSON] [--trace-dir DIR]` | Runs a flow with stub tools and writes a trace. |
+| `flowd replay <trace_a> <trace_b>` | Compares two traces strictly and exits 1 if they differ. |
+| `flowd diff <trace_a> <trace_b>` | Reports the differences step by step, as JSON. |
+| `python -m flowd.contrib.mcp --host MODULE:CLASS` | Serves a flow to MCP clients over stdio. |
+
+Running a recorded trace against another model goes through the library: `flowd_replay` in C, `Runtime.replay` in the bindings.
+
+## What it will not do
+
+- **Survive a crash mid-run.** A run is atomic. This is not durable execution.
+- **Resume a flow that has steps after its approval gate.** Today that fails with `R155`. A flow whose gate is its last step resumes correctly.
+- **Check a tool's signature.** A tool's argument and return types are not checked when the host registers it.
+- **Run two flows at once on one runtime handle.** `libflowd` is non-reentrant per handle. Use one runtime per unit of work.
+- **Run your tools from the command line.** `flowd run` uses stub tools. Real tools need a host.
+- **Repeat a mutation on replay.** This one is by design.
+
+## Docs
+
+| | |
+|---|---|
+| [Building](doc/guides/building.md) | Toolchain, building each part by hand, and what CI runs. |
+| [Using flowc, flowd and libflowd](doc/guides/using.md) | Compiling, running, replay and diff, with the C calls. |
+| [Reproducibility](doc/guides/reproducibility.md) | What is byte-identical, and what has to be pinned. |
+| [Troubleshooting](doc/guides/troubleshooting.md) | Build and runtime problems. |
+| [examples/](examples/) | Small programs to read and run. |
+| Man pages in `doc/` | `flow(7)`, `flow-effects(7)`, `flow-provenance(7)`, `flow-suspension(7)`, `flow(5)`, `flow-ir(5)`, `flow-trace(5)`, `flowc(1)`, `flowd(1)`, `libflowd(3)`. |
 
 ## Project layout
 
 ```
-flowc/         # ISO C99 compiler frontend; ships `flowc` CLI and libflowc.a
-flowd/         # ISO C99 runtime against POSIX.1-2008; ships `flowd` CLI and libflowd.a
-examples/      # small, runnable .flow programs to learn from
+flowc/         # C99 compiler; ships the flowc CLI and libflowc.a
+flowd/         # C99 runtime; ships the flowd CLI and libflowd.a
+examples/      # small, runnable .flow programs
 bindings/
-  python/      # Python binding to libflowd via cffi (working); serves flows to MCP clients
-  typescript/  # TypeScript binding to libflowd via N-API (working)
-vscode-flow/   # VS Code extension; grammar and syntax support for .flow files
-web/           # WebAssembly playground: compile + run Flow in the browser (see web/README.md)
+  python/      # Python binding to libflowd via cffi; serves flows to MCP clients
+  typescript/  # TypeScript binding to libflowd via N-API
+vscode-flow/   # VS Code extension: grammar and syntax support for .flow files
+web/           # WebAssembly playground: compile and run Flow in the browser
+doc/           # guides and man pages
 ```
-
-## Building
-
-Each subproject builds on its own; there is no top-level build
-system. For convenience, `./build.sh` bootstraps the two C
-subprojects in order (and, on macOS, finds a Homebrew Bison if the
-system one is too old):
-
-```
-./build.sh                 # build + test flowc, then flowd
-./build.sh --no-test       # build only
-```
-
-To build them by hand — the natural order is `flowc` → `flowd` →
-everything else, since the bindings link `libflowd.a` and load IR
-produced by `flowc`:
-
-```
-(cd flowc       && ./configure && make && make test)
-(cd flowd       && ./configure && make && make test)
-(cd vscode-flow && ./install.sh)
-```
-
-`make test` reports a `PASS`/`FAIL` summary — flowc currently
-reports `PASS 56  FAIL 0` and flowd `PASS 43  FAIL 0`.
-
-The bindings under `bindings/python/` and `bindings/typescript/`
-are working implementations; each links `libflowd.a` and builds
-against it (see their respective READMEs for setup).
-
-Per-subproject toolchain requirements (`flex`, `bison`,
-libcurl, OpenSSL libcrypto, Node, Python) are documented in the
-subproject READMEs. The C components target Linux x86_64 /
-arm64 and macOS x86_64 / arm64; cJSON 1.7.x is vendored at
-`flowd/src/cjson/`. CI (`.github/workflows/ci.yml`) builds flowc
-and flowd under both GCC and Clang with `-std=c99 -pedantic -Wall
--Wextra -Werror` on every push and pull request, with separate
-jobs for the sanitizer matrix (AddressSanitizer + UBSan, then
-TSan), the trace/IR byte-identity contract, libFuzzer smoke over
-the untrusted-input parsers, mandoc lint, diagnostic-code and
-line-coverage ratchets, and a WebAssembly build of the `web/`
-playground that is smoke-tested under node.
-
-## Using
-
-Compile a `.flow` source to IR:
-
-```
-flowc adjudicate.flow -o adjudicate.ir.json
-```
-
-Run the IR. For a quick end-to-end execution from the command
-line, `flowd run` executes a flow against deterministic,
-type-directed stub tools and writes a full trace:
-
-```
-flowd run adjudicate.ir.json --input '{...}'
-```
-
-The flow's own logic (expressions, pipelines, conditionals,
-`match`) runs for real; only the tool implementations are
-stubbed, so this is a smoke/dry execution. With no `--input`,
-a default input is synthesized from the flow's parameter types;
-`--flow` selects a flow in a multi-flow IR and `--trace-dir`
-chooses the trace root (default `./traces`).
-
-For real tool behavior, execution happens through `libflowd`,
-directly via its C ABI. (The Python and TypeScript bindings in
-`bindings/` wrap that same C ABI and provide a working runtime.)
-The host loads the IR with `flowd_load_ir`, registers tool and
-model implementations with `flowd_register_tool` /
-`flowd_register_model`, calls `flowd_run` with an input, and
-receives an output. Either way the runtime writes one trace per
-execution under `traces/<flow_name>/<execution_id>/`.
-
-Replay a recorded trace against a different model with the
-originally captured inputs. Like execution, replay happens
-through the library:
-
-```c
-flowd_replay(rt, "adjudicate",
-             "traces/adjudicate/exec_2026_05_26_a3f2b1",
-             "traces_replay", "openai/gpt-5/2026-11-15");
-```
-
-The runtime restores Level 0/1 nodes from the recorded trace
-and re-invokes only Level 2 (model) nodes against the new model
-with the recorded inputs. Level 3 (mutation) nodes are never
-re-invoked: re-running a mutation would repeat its side effect
-(resend the email, rewrite the row), so replay restores them
-from the trace instead. The IR carries each node's effect level,
-so a model upgrade can be re-checked without the caller tracking
-which nodes touch the outside world.
-
-Diff an original and its replay to surface per-node
-differences — the standalone `flowd` binary takes two trace
-directories:
-
-```
-flowd diff traces/adjudicate/exec_2026_05_26_a3f2b1 \
-           traces_replay/adjudicate/exec_2026_11_20_replay
-```
-
-The planned trace UI will render the same data graphically over
-any trace directory.
-
-## Reproducibility
-
-The reproducibility contract runs end to end. flowc's IR is
-byte-deterministic for a given input. flowd's binary is
-byte-identical for a pinned toolchain, and flowd's traces are
-byte-identical for identical inputs once the two sources of
-per-run variation are pinned: the wall clock
-(`SOURCE_DATE_EPOCH`) and the otherwise-random execution-id
-suffix (`FLOWD_EXECUTION_ID_SUFFIX` — in production it keeps
-concurrent runs' ids unique, so it is pinned only for testing).
-A flow that calls a model is nondeterministic by nature and is
-excluded from this guarantee. Every downstream consumer —
-replay, diff, and the planned trace UI — therefore reads stable
-bytes. Reading is not side-effect-free, though: opening a trace
-appends an access record to an `audit.log` inside that trace
-directory, so consuming a trace adds to it (the recorded
-manifest, nodes, and values are unchanged). The test drivers pin
-both env vars so goldens stay stable across machines.
 
 ## License
 
