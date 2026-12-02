@@ -51,6 +51,7 @@
 #include "runtime_internal.h"
 #include "util.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -200,6 +201,175 @@ impls_alloc_slot(flowd_runtime *rt)
     return &rt->impls[rt->n_impls++];
 }
 
+/* ====================================================================
+ * Signature check (R153)
+ *
+ * A host says what its implementation accepts and returns:
+ *
+ *     (string, int) -> Decision          types only
+ *     (id: string, amount: int) -> Decision   with parameter names
+ *
+ * The check compares that, item by item, with the tool the IR declares.
+ * Types are compared by name after all whitespace is removed: a
+ * primitive, a declared type, or a list "[T]". A name, when given, must
+ * be the IR parameter's name. Nothing is resolved through the type
+ * registry, so a signature can never add a type to it.
+ * ==================================================================== */
+
+static const char *
+type_name_of(const flowd_runtime *rt, type_id_t id)
+{
+    const type_t *ty = type_registry_get(flowd_types(rt), id);
+    return (ty && ty->name) ? ty->name : "?";
+}
+
+/* Copy s[0..n) without whitespace. Heap-allocated; NULL on OOM. */
+static char *
+dup_no_space(const char *s, size_t n)
+{
+    char *out = malloc(n + 1u);
+    if (!out) return NULL;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') out[k++] = c;
+    }
+    out[k] = '\0';
+    return out;
+}
+
+/* True when the signature has nothing in it to check. */
+static bool
+signature_is_blank(const char *sig)
+{
+    if (sig == NULL) return true;
+    for (; *sig; sig++) {
+        if (*sig != ' ' && *sig != '\t' && *sig != '\n' && *sig != '\r') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Compare one parameter item, "type" or "name:type" (spaces already
+ * removed), with an IR parameter. */
+static bool
+signature_param_matches(const flowd_runtime *rt, const tool_param_t *p,
+                        const char *item)
+{
+    const char *colon = strchr(item, ':');
+    const char *type  = colon ? colon + 1 : item;
+    if (colon != NULL) {
+        size_t nlen = (size_t)(colon - item);
+        if (strlen(p->name) != nlen || strncmp(p->name, item, nlen) != 0) {
+            return false;
+        }
+    }
+    return strcmp(type, type_name_of(rt, p->type)) == 0;
+}
+
+static bool
+signature_matches(const flowd_runtime *rt, const tool_t *t, const char *sig)
+{
+    char *s = dup_no_space(sig, strlen(sig));
+    if (s == NULL) return false;
+    bool ok = false;
+
+    /* "(" params ")" "->" output */
+    if (s[0] != '(') goto out;
+    char *p = s + 1;
+    size_t n_seen = 0;
+    if (*p == ')') {
+        p++;
+    } else {
+        for (;;) {
+            /* One item runs to the next "," or ")" outside brackets. */
+            char *end = p;
+            int depth = 0;
+            while (*end && !(depth == 0 && (*end == ',' || *end == ')'))) {
+                if (*end == '[') depth++;
+                else if (*end == ']') depth--;
+                end++;
+            }
+            if (*end == '\0' || end == p) goto out;
+            char stop = *end;
+            *end = '\0';
+            if (n_seen >= t->n_params ||
+                !signature_param_matches(rt, &t->params[n_seen], p)) {
+                goto out;
+            }
+            n_seen++;
+            p = end + 1;
+            if (stop == ')') break;
+        }
+    }
+    if (n_seen != t->n_params) goto out;
+    if (p[0] != '-' || p[1] != '>') goto out;
+    ok = strcmp(p + 2, type_name_of(rt, t->output)) == 0;
+
+out:
+    free(s);
+    return ok;
+}
+
+/* The tool's signature as the IR declares it, with parameter names:
+ * "(id: string, amount: int) -> Decision". Heap-allocated. */
+static char *
+ir_signature(const flowd_runtime *rt, const tool_t *t)
+{
+    char  *buf = NULL;
+    size_t sz  = 0;
+    FILE *fp = open_memstream(&buf, &sz);
+    if (fp == NULL) return NULL;
+    fputc('(', fp);
+    for (size_t i = 0; i < t->n_params; i++) {
+        fprintf(fp, "%s%s: %s", i ? ", " : "", t->params[i].name,
+                type_name_of(rt, t->params[i].type));
+    }
+    fprintf(fp, ") -> %s", type_name_of(rt, t->output));
+    fclose(fp);
+    return buf;
+}
+
+/* Check a host-declared signature against the IR tool. Returns 0 when
+ * it matches or there is none to check. Otherwise returns 153 and
+ * leaves a message naming both signatures in the last-error slot. */
+static int
+check_signature(const flowd_runtime *rt, const tool_t *t,
+                const char *signature)
+{
+    if (signature_is_blank(signature)) return 0;
+    if (signature_matches(rt, t, signature)) return 0;
+
+    char *want = ir_signature(rt, t);
+    const char *w = want ? want : "?";
+    size_t cap = (strlen(t->name) + strlen(signature) + strlen(w)) * 6u + 160u;
+    char *buf = malloc(cap);
+    free(g_last_load_error_json);
+    g_last_load_error_json = NULL;
+    if (buf != NULL) {
+        size_t off = 0;
+        int n = snprintf(buf, cap,
+            "{\"severity\":\"error\",\"id\":\"R153\",\"message\":\"tool '");
+        if (n > 0) off = (size_t)n;
+        off = json_escape_into   (buf, off, cap, t->name);
+        off = json_append_literal(buf, off, cap, "': signature '");
+        off = json_escape_into   (buf, off, cap, signature);
+        off = json_append_literal(buf, off, cap,
+                                  "' does not match the IR declaration '");
+        off = json_escape_into   (buf, off, cap, w);
+        off = json_append_literal(buf, off, cap, "'\"}");
+        if (off == 0) {
+            free(buf);
+        } else {
+            buf[off] = '\0';
+            g_last_load_error_json = buf;
+        }
+    }
+    free(want);
+    return 153;
+}
+
 int
 flowd_register_tool(flowd_runtime     *rt,
                     const char        *name,
@@ -209,12 +379,6 @@ flowd_register_tool(flowd_runtime     *rt,
                     const char        *impl_version,
                     void              *user_ctx)
 {
-    (void)signature;  /* Limitation: the host-supplied signature is not
-                       * cross-checked against the IR's tool decl. The
-                       * runtime relies on the type checker's guarantees
-                       * over the compiled IR, so a signature mismatch is
-                       * not independently diagnosed here (no R153). The
-                       * parameter is accepted to keep the v1 ABI stable. */
     if (rt == NULL || name == NULL || implementation == NULL) return 150;
 
     const tool_t *t = flowd_tool_by_name(rt, name);
@@ -235,6 +399,8 @@ flowd_register_tool(flowd_runtime     *rt,
      * stored here would never be reached, so reject the misuse rather
      * than accept it into an unreachable slot. */
     if (ir_level == FLOWD_EFFECT_MODEL) return 151;
+    /* R153: the implementation's signature must be the IR's. */
+    if (check_signature(rt, t, signature) != 0) return 153;
 
     tool_impl_t *slot = impls_alloc_slot(rt);
     slot->name         = arena_strdup(rt->arena, name);
@@ -302,15 +468,12 @@ flowd_register_model(flowd_runtime *rt,
                      const char    *impl_version,
                      void          *user_ctx)
 {
-    (void)signature;  /* Limitation: as with flowd_register_tool, the
-                       * signature is not validated against the IR; the
-                       * type checker's guarantees over the IR stand in.
-                       * Accepted to keep the v1 ABI stable. */
     if (rt == NULL || name == NULL || implementation == NULL) return 150;
 
     const tool_t *t = flowd_tool_by_name(rt, name);
     if (t == NULL) return 152;
     if (t->level != EFFECT_MODEL) return 151;
+    if (check_signature(rt, t, signature) != 0) return 153;
 
     tool_impl_t *slot = impls_alloc_slot(rt);
     slot->name         = arena_strdup(rt->arena, name);

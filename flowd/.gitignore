@@ -29,3 +29,4 @@ tests/corpus/
 tests/diff/work/
 tests/api/test_execution_id
 tests/api/test_resume_after_gate
+tests/api/test_signature

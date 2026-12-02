@@ -174,15 +174,21 @@ flowd_runtime *flowd_load_ir(const char *ir_json);
  *
  *   R151   effect-level mismatch with the IR's declaration
  *   R152   no tool of this name in the IR
- *   R153   signature mismatch (reserved; never emitted — see below)
+ *   R153   signature mismatch with the IR's declaration
  *
- * signature is the tool's input/output type written in Flow's
- * surface syntax, e.g. "(string) -> CreditHistory". It is currently
- * INERT: the implementation accepts it for ABI stability but does
- * not cross-check it against the IR's tool decl, so a signature that
- * disagrees with the IR is silently accepted and R153 is never
- * returned. The runtime relies on the type checker's guarantees over
- * the compiled IR instead. impl_version is host-chosen and recorded
+ * signature says what the implementation accepts and returns, in
+ * Flow's surface syntax: "(string) -> CreditHistory", or with
+ * parameter names, "(id: string) -> CreditHistory". The runtime
+ * compares it with the tool the IR declares: the same number of
+ * parameters, each of the same type in the same order, the same
+ * parameter names where the signature gives them, and the same output
+ * type. A type is a primitive, a declared type name, or a list "[T]";
+ * whitespace is ignored. On a mismatch the tool is not registered, the
+ * call returns 153, and flowd_last_error_json holds a message with
+ * both signatures. NULL or an empty signature declares nothing and is
+ * not checked.
+ *
+ * impl_version is host-chosen and recorded
  * in every trace this runtime produces; the runtime accepts version
  * drift across executions but records it.
  */
@@ -479,8 +485,9 @@ char *flowd_last_execution_id(flowd_runtime *rt);
  * same), and there is no distinction between a load error and a
  * run/resume/replay error. Every entry point (flowd_load_ir,
  * flowd_run, flowd_run_named, flowd_replay, flowd_resume) overwrites
- * this one slot, so the value returned is whichever of those failed
- * most recently across the whole process. The call is read-and-clear:
+ * this one slot, and so does a registration refused with R153, so the
+ * value returned is whichever of those failed most recently across the
+ * whole process. The call is read-and-clear:
  * it hands the caller the stored pointer and resets the slot to NULL,
  * so a second call without an intervening failure returns NULL. This
  * shared global is why concurrent use across threads is unsafe (see

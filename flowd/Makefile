@@ -81,8 +81,8 @@ CLI_OBJS = src/main.o
 
 # Test binaries link against libflowd.a. They live under tests/api/
 # and are built as part of `make test`.
-TEST_OBJS = tests/api/test_value.o tests/api/test_exec.o tests/api/test_trace.o tests/api/test_gateway.o tests/api/test_suspension.o tests/api/test_anthropic.o tests/api/test_budget_cancel.o tests/api/test_replay_restore.o tests/api/test_execution_id.o tests/api/test_resume_after_gate.o tests/api/mock_server.o
-TEST_BINS = tests/api/test_value tests/api/test_exec tests/api/test_trace tests/api/test_gateway tests/api/test_suspension tests/api/test_anthropic tests/api/test_budget_cancel tests/api/test_replay_restore tests/api/test_execution_id tests/api/test_resume_after_gate
+TEST_OBJS = tests/api/test_value.o tests/api/test_exec.o tests/api/test_trace.o tests/api/test_gateway.o tests/api/test_suspension.o tests/api/test_anthropic.o tests/api/test_budget_cancel.o tests/api/test_replay_restore.o tests/api/test_execution_id.o tests/api/test_resume_after_gate.o tests/api/test_signature.o tests/api/mock_server.o
+TEST_BINS = tests/api/test_value tests/api/test_exec tests/api/test_trace tests/api/test_gateway tests/api/test_suspension tests/api/test_anthropic tests/api/test_budget_cancel tests/api/test_replay_restore tests/api/test_execution_id tests/api/test_resume_after_gate tests/api/test_signature
 
 # ---------------------------------------------------------------------
 # Top-level targets
@@ -210,6 +210,12 @@ tests/api/test_resume_after_gate.o: tests/api/test_resume_after_gate.c src/flowd
 
 tests/api/test_resume_after_gate: tests/api/test_resume_after_gate.o libflowd.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_resume_after_gate.o libflowd.a $(LDLIBS)
+
+tests/api/test_signature.o: tests/api/test_signature.c src/flowd.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ tests/api/test_signature.c
+
+tests/api/test_signature: tests/api/test_signature.o libflowd.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_signature.o libflowd.a $(LDLIBS)
 
 test: flowd $(TEST_BINS)
 	./tests/run.sh

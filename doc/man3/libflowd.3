@@ -91,9 +91,22 @@ the same name.  Returns 0 on success or an R15x code; see
 .B ERRORS
 below.  The
 .I signature
-is the tool's input and output type written in Flow's surface
+says what the implementation accepts and returns, in Flow's surface
 syntax, e.g.
-.BR \(dq(string) -> CreditHistory\(dq .
+.BR \(dq(string) -> CreditHistory\(dq ,
+or with parameter names,
+.BR "\(dq(id: string) -> CreditHistory\(dq" .
+The runtime compares it with the tool the IR declares: the same
+number of parameters, each of the same type in the same order, the
+same parameter names where the signature gives them, and the same
+output type.  A type is a primitive, a declared type name, or a list
+.BR [T] ;
+whitespace is ignored.  On a mismatch the tool is not registered and
+the call returns
+.BR R153 .
+NULL or an empty
+.I signature
+declares nothing and is not checked.
 .I impl_version
 is host-chosen and recorded in every trace this runtime produces.
 .TP
@@ -102,6 +115,10 @@ Register a model implementation.  Models are always at effect
 level
 .BR FLOWD_EFFECT_MODEL ;
 the level is implied.
+The
+.I signature
+is checked as for
+.BR flowd_register_tool .
 .TP
 .B flowd_register_provider
 Register a provider adapter with the gateway.  Adapters are
@@ -364,12 +381,19 @@ for a model-level tool, which must be registered through
 .TP
 .B R152
 No tool of this name in the IR.
-.PP
+.TP
+.B R153
 The
 .I signature
-argument is recorded but not yet validated against the IR's
-declared type, so registration never fails on a signature
-mismatch.
+does not match the IR's declaration of the tool.
+.B flowd_last_error_json
+then returns a message with the signature given and the one the IR
+declares.
+.PP
+The checks run in that order, so a tool with the wrong effect level
+is
+.B R151
+whatever its signature.
 .PP
 .B flowd_register_provider
 returns 0 on success or

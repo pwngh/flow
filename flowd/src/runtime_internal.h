@@ -37,7 +37,8 @@
  * The host's declared effect level must match the IR's level for the
  * tool exactly, checked at registration (R151) rather than at call
  * time so a mismatch fails fast; a name absent from the IR is rejected
- * (R152).
+ * (R152), and so is a declared signature that differs from the IR's
+ * (R153).
  * ==================================================================== */
 
 typedef struct {
