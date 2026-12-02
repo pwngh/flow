@@ -37,7 +37,8 @@
  * The host's declared effect level must match the IR's level for the
  * tool exactly, checked at registration (R151) rather than at call
  * time so a mismatch fails fast; a name absent from the IR is rejected
- * (R152).
+ * (R152), and so is a declared signature that differs from the IR's
+ * (R153).
  * ==================================================================== */
 
 typedef struct {
@@ -85,9 +86,9 @@ struct flowd_runtime {
     void             *redactor_ctx;
 
     /* Flow-level budget. When has_budget, the executor passes &budget
-     * to every gateway_invoke so token/cost/elapsed limits are enforced
-     * (R161 on excess) and usage accumulates. Reset at the start of
-     * each run so limits are per-run. */
+     * to every gateway_invoke so usage accumulates, and stops the run
+     * with R161 once a model call pushes a total past its limit. Reset
+     * at the start of each run so limits are per-run. */
     budget_t          budget;
     bool              has_budget;
 
@@ -106,6 +107,17 @@ struct flowd_runtime {
      * with the executor only guarantees the request is observed at the
      * next poll point, not immediately. */
     volatile sig_atomic_t cancel_requested;
+
+    /* Execution id of the trace the most recent run, resume or replay
+     * opened on this handle. Heap-owned. NULL when that call wrote no
+     * trace. Read through flowd_last_execution_id. */
+    char             *last_execution_id;
+
+    /* The trace root flowd_resume resolves suspension tokens under and
+     * writes the resumed trace to. Heap-owned. Set by
+     * flowd_set_trace_dir and by every run given a trace directory.
+     * NULL until then. */
+    char             *trace_dir;
 };
 
 #endif /* FLOWD_RUNTIME_INTERNAL_H */

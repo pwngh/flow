@@ -80,7 +80,8 @@ way it did. The model step:
 The manifest alongside it carries `ir_hash` / `input_hash` / `output_hash`,
 status, and a token/cost budget. Read the JSON directly, or `open_trace(dir)`
 for a `Trace` with `.input`, `.output`, `.status`, `.budget`, `.model_calls`,
-and `.nodes`.
+and `.nodes`. After a `run`, `resume` or `replay`, `rt.last_execution_id` names
+the record that call wrote: `<trace_dir>/<flow>/<execution_id>`.
 
 ## Serve the `model()` tools with Claude — no adapter code
 
@@ -100,6 +101,19 @@ rt.register_provider(anthropic_provider("onboarding.ir.json"))
 Two lines, no `async` plumbing. The credential lives in the provider (the SDK
 reads `ANTHROPIC_API_KEY` from the environment), never in flow inputs.
 `json_schema_for(ir, type)` exposes the schema derivation on its own.
+
+Cap what a run may spend:
+
+```python
+rt.set_budget(tokens=50_000, cost_cents=200)
+```
+
+When a model call pushes a run's total past a limit, the run stops at that call
+and raises `FlowdError` with code `R161`. No later step runs, and `try ... else`
+does not catch it. The trace keeps that call's usage. Tokens and cost are
+counted from providers that report them, like the one above, and time is
+measured for every provider call; a model method on your class counts toward
+none of them.
 
 ## Replay a past decision against a new model, and diff
 
@@ -132,9 +146,14 @@ if isinstance(out, Suspension):
     out = rt.resume(out.token, {"approver": "ops", "decision": "approve", ...})
 ```
 
+The token is an opaque id, not a path: store it and hand it back as it is. Any
+`Runtime` on the same IR and `trace_dir` can resume it, once; a second resume
+raises `FlowdError` with code `R159`.
+
 Resume is a *separate* execution: it writes a new trace linked via `resumed_from`
-while the suspended trace stays `suspended`, untouched. v1 ships one suspending
-tool, the built-in `await_human_approval`.
+while the suspended trace stays `suspended`, untouched. Steps before the gate
+are restored from that trace, so a mutation is not repeated; steps after it run
+live. v1 ships one suspending tool, the built-in `await_human_approval`.
 
 ## Serving in production
 
@@ -228,19 +247,18 @@ Details worth knowing:
 - **Errors.** A type error or a failed tool is a tool result with `isError`,
   carrying the runtime's diagnostic; the server keeps serving. Only an unknown
   tool name is a protocol error.
-- **Ids and tokens are checked.** An execution id names a directory, and the
-  runtime's suspension token is a file path. Both come back from the client,
-  so the client is given `flow/execution/id` in place of the path, and anything
-  that does not match the runtime's own formats is refused before it is used
-  to build a path.
+- **Ids and tokens are checked.** An execution id names a directory, so one
+  that does not match the runtime's format is refused before it is used to
+  build a path. A suspension token is the runtime's own opaque id
+  (`flow/execution/id`): the runtime checks it, resolves it under its trace
+  directory and never opens a path a client sends. A token resumes once.
 - **One call at a time.** `libflowd` is non-reentrant per handle; concurrent
   calls are serialized, and the C runtime runs on a worker thread, off the
   event loop. Use one server per `Runtime`, and keep host state that is bound
   to a thread out of the tools.
-- **One trace directory per server.** The runtime does not report which record
-  a run wrote, so the server finds it by what appeared. If another process
-  writes to the same directory during a call, the result leaves `execution_id`
-  out rather than guess.
+- **The runtime names the record.** `execution_id` is the runtime's own answer
+  (`Runtime.last_execution_id`), so it is right even when another process
+  writes to the same trace directory during the call.
 - **Printing is safe.** Over stdio, a host that prints, at import or inside a
   tool, goes to stderr and cannot corrupt the protocol stream.
 - **`--ir PATH` without a host** serves recorded runs only: `flow_trace` and
@@ -321,12 +339,15 @@ finds more than one.
 
 ## Notes & caveats
 
-- **Synthesis checks names, not signatures.** `abc` enforces that every tool
-  method exists — not its arity, types, or return type — and today's `libflowd`
-  accepts a tool's `signature` but does not validate it (`R153` is reserved,
-  unchecked). Effect levels come from the IR, not the method bodies. Want
-  conformance checks? Compare each method's `inspect.signature` to the IR
-  yourself.
+- **Signatures are checked at registration.** `abc` enforces that every tool
+  method exists. `Runtime` then tells `libflowd` what each method takes and
+  returns, and `libflowd` compares that with the IR: a method that lacks an IR
+  parameter, misnames one, or requires one the IR never passes raises
+  `FlowdRegistrationError` (`R153`) when the `Runtime` is built, not mid-run.
+  Parameters or returns annotated `str`, `int`, `float`, `bool` or a `list` of
+  those are checked against the IR's types too; other annotations and
+  unannotated parameters are not. Parameters with defaults and `**kwargs` are
+  fine. Effect levels come from the IR, not the method bodies.
 - **`impl_version`** (set on the class or via `Runtime(..., impl_version=...)`)
   is threaded through registration, but the current `libflowd` build does not
   yet persist it into trace artifacts.

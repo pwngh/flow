@@ -4,8 +4,8 @@
  *
  * Verifies:
  *   1. A flow that calls await_human_approval suspends; flowd_run
- *      returns NULL and *suspension_token points at the on-disk
- *      suspension file.
+ *      returns NULL and *suspension_token is an opaque id that names
+ *      the on-disk suspension file without being its path.
  *   2. The suspension's manifest is sealed with status: "suspended".
  *   3. The suspensions/<token>.json file contains the data needed
  *      to resume: flow name, input, suspended node id, args.
@@ -16,6 +16,11 @@
  *   6. The resume trace's synthesized output node (live post-suspension
  *      execution) is tagged replay_of.mode == "re_invoked", not
  *      "restored_from_trace".
+ *   7. flowd_resume opens no path a caller supplies: a path, a
+ *      traversal, another flow's name and an unknown execution are all
+ *      refused, and none of them creates a record.
+ *   8. A token resumes once (R159). A resume that fails leaves it
+ *      usable.
  */
 
 #include "flowd.h"
@@ -116,6 +121,11 @@ static const char *IR =
 static char *g_token;
 static char *g_trace_dir;   /* "_root/<flow>/<exec>" */
 
+#define ROOT      "/tmp/flowd-suspend"
+#define SUSP_FILE ROOT "/gate/exec_1970_01_01_abcdef/suspensions/ssss1234abcd.json"
+#define DECISION  "{\"variant\":\"Approved\"," \
+                  " \"fields\":{\"approver\":\"alice@example.com\"}}"
+
 static void
 test_suspend(void)
 {
@@ -140,10 +150,13 @@ test_suspend(void)
         flowd_destroy(rt); return;
     }
     ok("suspend/token-set");
-    /* Token should be the path to the suspension file. */
+    /* The token names the suspension. It is not the path of the file,
+     * and the trace root is not in it. */
+    assert_eq("suspend/token-is-an-id", susp_token,
+              "gate/exec_1970_01_01_abcdef/ssss1234abcd");
     struct stat st;
-    if (stat(susp_token, &st) == 0) ok("suspend/token-file-exists");
-    else fail("suspend/token-file-exists", susp_token);
+    if (stat(SUSP_FILE, &st) == 0) ok("suspend/record-file-exists");
+    else fail("suspend/record-file-exists", SUSP_FILE);
 
     g_token     = susp_token;
     g_trace_dir = strdup("/tmp/flowd-suspend/gate/exec_1970_01_01_abcdef");
@@ -179,8 +192,8 @@ static void
 test_suspension_file(void)
 {
     if (!g_token) { fail("susp-file/no-token-from-prior", NULL); return; }
-    FILE *fp = fopen(g_token, "rb");
-    if (!fp) { fail("susp-file/open", g_token); return; }
+    FILE *fp = fopen(SUSP_FILE, "rb");
+    if (!fp) { fail("susp-file/open", SUSP_FILE); return; }
     fseek(fp, 0, SEEK_END);
     long sz = ftell(fp); rewind(fp);
     char *buf = malloc((size_t)sz + 1u);
@@ -211,6 +224,105 @@ test_suspension_file(void)
 }
 
 
+/* Number of execution directories under ROOT/gate. */
+static int
+count_exec_dirs(void)
+{
+    int n = 0;
+    DIR *d = opendir(ROOT "/gate");
+    if (!d) return -1;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (strncmp(de->d_name, "exec_", 5) == 0) n++;
+    }
+    closedir(d);
+    return n;
+}
+
+static void
+copy_file(const char *from, const char *to)
+{
+    FILE *in = fopen(from, "rb");
+    FILE *out = fopen(to, "wb");
+    if (in && out) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
+            if (fwrite(buf, 1, n, out) != n) break;
+        }
+    }
+    if (in) fclose(in);
+    if (out) fclose(out);
+}
+
+/* ---- Case 7: a caller-made token opens nothing ----
+ *
+ * Every token here must be refused with a diagnostic that says
+ * "token", and none may leave a record behind. The copy of the real
+ * suspension record outside the root is what the old path-shaped
+ * token would have opened. */
+static void
+test_hostile_tokens(flowd_runtime *rt)
+{
+    copy_file(SUSP_FILE, "/tmp/flowd-suspend-outside.json");
+    char long_id[400];
+    memset(long_id, 'a', sizeof long_id - 1u);
+    long_id[sizeof long_id - 1u] = '\0';
+    char long_tok[512];
+    snprintf(long_tok, sizeof long_tok, "gate/exec_1970_01_01_abcdef/%s",
+             long_id);
+    const char *hostile[] = {
+        "",
+        "/etc/passwd",
+        SUSP_FILE,                               /* the old path form */
+        "/tmp/flowd-suspend-outside.json",
+        "gate/exec_1970_01_01_abcdef/../../../flowd-suspend-outside",
+        "gate/exec_1970_01_01_abcdef/suspensions/ssss1234abcd",
+        "gate/../gate/exec_1970_01_01_abcdef/ssss1234abcd",
+        "gate/exec_1970_01_01_abcdef/ssss1234abcd.json",
+        "gate/exec_1970_01_01_abcdef/",
+        "gate//ssss1234abcd",
+        "gate/notexec_1970/ssss1234abcd",
+        "nope/exec_1970_01_01_abcdef/ssss1234abcd",   /* not a flow */
+        "gate/exec_2000_01_01_000001/ssss1234abcd",   /* no such run */
+        "gate/exec_1970_01_01_abcdef/ffffffffffff",   /* no such id */
+        long_tok,
+    };
+    int before = count_exec_dirs();
+    int refused = 0, n = (int)(sizeof hostile / sizeof hostile[0]);
+    for (int i = 0; i < n; i++) {
+        char *susp = NULL;
+        char *out = flowd_resume(rt, hostile[i], DECISION, &susp);
+        char *err = flowd_last_error_json(NULL);
+        if (out == NULL && susp == NULL && err && strstr(err, "R155")
+            && strstr(err, "token")) {
+            refused++;
+        } else {
+            fail("hostile/refused", hostile[i]);
+        }
+        free(out); free(susp); free(err);
+    }
+    if (refused == n) ok("hostile/every-made-up-token-is-refused");
+    if (count_exec_dirs() == before) ok("hostile/nothing-was-resumed");
+    else fail("hostile/nothing-was-resumed", "a record appeared");
+    unlink("/tmp/flowd-suspend-outside.json");
+
+    /* A record that names another suspension is refused too, even
+     * though it sits where the token points. */
+    mkdir(ROOT "/gate/exec_1970_01_01_abcdef/suspensions", 0755);
+    copy_file(SUSP_FILE,
+              ROOT "/gate/exec_1970_01_01_abcdef/suspensions/other0000000.json");
+    char *susp = NULL;
+    char *out = flowd_resume(rt, "gate/exec_1970_01_01_abcdef/other0000000",
+                             DECISION, &susp);
+    char *err = flowd_last_error_json(NULL);
+    if (out == NULL && err && strstr(err, "belongs to another run")) {
+        ok("hostile/record-must-match-its-token");
+    } else fail("hostile/record-must-match-its-token", err ? err : out);
+    free(out); free(susp); free(err);
+    unlink(ROOT "/gate/exec_1970_01_01_abcdef/suspensions/other0000000.json");
+}
+
 /* ---- Case 3: resume with a decision completes the flow ---- */
 
 static void
@@ -219,9 +331,31 @@ test_resume(void)
     if (!g_token) { fail("resume/no-token", NULL); return; }
     flowd_runtime *rt = flowd_load_ir(IR);
     char *susp = NULL;
-    const char *decision =
-        "{\"variant\":\"Approved\","
-        " \"fields\":{\"approver\":\"alice@example.com\"}}";
+    const char *decision = DECISION;
+
+    /* A fresh handle has no trace root, so it cannot resolve a token
+     * until it is told where the traces are. */
+    char *none = flowd_resume(rt, g_token, decision, &susp);
+    char *nerr = flowd_last_error_json(NULL);
+    if (none == NULL && nerr && strstr(nerr, "flowd_set_trace_dir")) {
+        ok("resume/needs-a-trace-root");
+    } else fail("resume/needs-a-trace-root", nerr ? nerr : none);
+    free(none); free(nerr);
+    if (flowd_set_trace_dir(rt, ROOT) == 0 &&
+        flowd_set_trace_dir(NULL, ROOT) == 150) ok("resume/set-trace-dir");
+    else fail("resume/set-trace-dir", "unexpected return code");
+
+    test_hostile_tokens(rt);
+
+    /* A resume that fails leaves the token usable: here the decision
+     * does not match the gate's output type. */
+    char *badd = flowd_resume(rt, g_token, "{\"approver\":7}", &susp);
+    char *berr = flowd_last_error_json(NULL);
+    if (badd == NULL && berr && !strstr(berr, "R159")) {
+        ok("resume/bad-decision-fails");
+    } else fail("resume/bad-decision-fails", berr ? berr : badd);
+    free(badd); free(berr);
+
     char *out = flowd_resume(rt, g_token, decision, &susp);
     if (!out) {
         fail("resume/runs", flowd_last_error_json(NULL));
@@ -233,6 +367,19 @@ test_resume(void)
               "{\"fields\":{\"approver\":\"alice@example.com\"},"
               "\"variant\":\"Approved\"}");
     free(out);
+
+    /* The token is spent now. A second resume is refused and writes no
+     * further record. */
+    int before = count_exec_dirs();
+    char *again = flowd_resume(rt, g_token, decision, &susp);
+    char *aerr  = flowd_last_error_json(NULL);
+    if (again == NULL && aerr && strstr(aerr, "R159")
+        && strstr(aerr, "already been used")) {
+        ok("resume/token-is-single-use");
+    } else fail("resume/token-is-single-use", aerr ? aerr : again);
+    if (count_exec_dirs() == before) ok("resume/second-use-writes-nothing");
+    else fail("resume/second-use-writes-nothing", "a record appeared");
+    free(again); free(aerr);
     flowd_destroy(rt);
 }
 

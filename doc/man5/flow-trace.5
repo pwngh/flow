@@ -29,6 +29,9 @@ traces/<flow_name>/<execution_id>/
   values/
     <sha256>.json       \(em values above the inline threshold
     ...
+  suspensions/          \(em only in a run that suspended
+    <id>.json           \(em what a resume needs
+    <id>.resumed        \(em present once the suspension was resumed
   audit.log             \(em append-only access records
 .fi
 .RE
@@ -159,6 +162,53 @@ is one of:
 .BR model ,
 or
 .BR mutation .
+.SH SUSPENSION RECORDS
+A run that suspends writes
+.I suspensions/<id>.json
+and seals its manifest with status
+.BR suspended :
+.PP
+.RS
+.nf
+{
+  "token":      "9ba0f5614bce",
+  "flow":       "adjudicate",
+  "node_id":    "n3",
+  "condition":  "human_approval",
+  "args":       { ... },
+  "input_json": "..."
+}
+.fi
+.RE
+.PP
+.B token
+is the suspension id, the same as the file name.
+.B node_id
+is the suspended node,
+.B args
+the inputs it was called with, and
+.B input_json
+the flow input as a JSON string.  The suspension token the runtime
+hands the host is
+.IR flow / execution_id / id ;
+it names this file and is not its path.  See
+.BR flow-suspension (7).
+.PP
+A resume that completes, suspends again, or fails after a step past
+the gate started, creates
+.I suspensions/<id>.resumed
+beside the record:
+.PP
+.RS
+.nf
+{"resumed_as": "exec_2026_05_26_c4d5e6_resumed"}
+.fi
+.RE
+.PP
+The file marks the token as spent and names the execution that
+continued the run.  It is the only thing a resume adds to a
+suspended trace; the manifest, node records and suspension record
+are never rewritten.
 .SH VALUE STORAGE
 Inputs and outputs use one of two reference forms.
 .TP

@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # tests/cli/run_cli.sh — tests for the flowd subcommands that read
-# recorded runs: trace and rerun.
+# recorded runs: trace, rerun and eval.
 #
 # Records a run of tests/cli/claim.ir.json with `flowd run` under a
 # pinned clock and execution id, then checks each subcommand's stdout
@@ -198,6 +198,78 @@ expect_err rerun_model_no_provider 2 'needs a host that registers a provider' \
 expect_err rerun_model_no_key 2 'needs ANTHROPIC_API_KEY' \
     env -u ANTHROPIC_API_KEY \
     ./flowd rerun "$IR" "$RUN" --model claude-3-5-sonnet --trace-dir "$WORK/rerun-bad"
+
+# ---------------------------------------------------------------------
+# eval
+# ---------------------------------------------------------------------
+
+# Three completed runs of the flow, each under its own execution id:
+# amounts 750, 60 and 2000 give tiers 2, 1 and 3.
+record_as() {
+    FLOWD_EXECUTION_ID_SUFFIX=$1 ./flowd run "$IR" \
+        --input "{\"id\":\"C-$2\",\"amount\":$2}" \
+        --trace-dir "$WORK/many" > /dev/null 2>&1
+}
+record_as aaaaa1 750
+record_as aaaaa2 60
+record_as aaaaa3 2000
+# Two runs eval must skip: one that did not complete, and one of a
+# flow the IR does not declare. Both are copies with one manifest field
+# changed.
+FIRST=$WORK/many/adjudicate/exec_1970_01_01_aaaaa1
+cp -R "$FIRST" "$WORK/many/adjudicate/exec_1970_01_01_aaaaa4"
+sed 's/"status": "complete"/"status": "suspended"/' "$FIRST/manifest.json" \
+    > "$WORK/many/adjudicate/exec_1970_01_01_aaaaa4/manifest.json"
+mkdir -p "$WORK/many/other"
+cp -R "$FIRST" "$WORK/many/other/exec_1970_01_01_aaaaa5"
+sed 's/"flow": "adjudicate"/"flow": "other"/' "$FIRST/manifest.json" \
+    > "$WORK/many/other/exec_1970_01_01_aaaaa5/manifest.json"
+
+# Same IR: every run restores to the same output. Exit 0.
+expect_out eval_same "$EXPECTED/eval.same.out" 0 \
+    ./flowd eval "$IR" "$WORK/many" --trace-dir "$WORK/eval-same"
+
+# New tier thresholds: 750 and 60 land in another tier, 2000 does not.
+# Exit 1, and the output step is the one that changed.
+expect_out eval_changed "$EXPECTED/eval.changed.out" 1 \
+    ./flowd eval tests/cli/claim_v2.ir.json "$WORK/many" \
+        --trace-dir "$WORK/eval-v2"
+expect_out eval_changed_json "$EXPECTED/eval.changed.json.out" 1 \
+    ./flowd eval tests/cli/claim_v2.ir.json "$WORK/many" \
+        --trace-dir "$WORK/eval-v2" --json
+
+# <traces_dir> may be one flow's directory, or one run's directory.
+expect_out eval_flow_dir "$EXPECTED/eval.flow_dir.out" 0 \
+    ./flowd eval "$IR" "$WORK/many/adjudicate" --trace-dir "$WORK/eval-flow"
+expect_out eval_one_run "$EXPECTED/eval.one_run.out" 1 \
+    ./flowd eval tests/cli/claim_v2.ir.json "$FIRST" --trace-dir "$WORK/eval-one"
+
+# An IR that feeds a step another input: no run can be restored. That
+# is a failed evaluation (exit 2), not a changed result (exit 1).
+expect_out eval_drifted_ir "$EXPECTED/eval.failed.out" 2 \
+    ./flowd eval tests/cli/claim_drift.ir.json "$WORK/many" \
+        --trace-dir "$WORK/eval-drift"
+stderr_has eval_drifted_ir_says_why '3 runs could not be replayed'
+
+# An IR that declares none of the recorded flows: nothing to replay.
+expect_out eval_wrong_ir "$EXPECTED/eval.wrong_ir.out" 2 \
+    ./flowd eval tests/fixtures/onboard_v1.ir.json "$WORK/many" \
+        --trace-dir "$WORK/eval-wrong"
+stderr_has eval_wrong_ir_says_why 'could be replayed with tests/fixtures/onboard_v1.ir.json'
+
+mkdir -p "$WORK/empty"
+expect_err eval_no_args      2 'eval <ir.json> <traces_dir>' ./flowd eval
+expect_err eval_one_arg      2 'eval <ir.json> <traces_dir>' ./flowd eval "$IR"
+expect_err eval_missing_dir  2 'no recorded runs under' \
+    ./flowd eval "$IR" "$WORK/no-such-dir" --trace-dir "$WORK/eval-bad"
+expect_err eval_empty_dir    2 'no recorded runs under' \
+    ./flowd eval "$IR" "$WORK/empty" --trace-dir "$WORK/eval-bad"
+expect_err eval_missing_ir   2 'cannot open file' \
+    ./flowd eval "$WORK/no-such.ir.json" "$WORK/many" --trace-dir "$WORK/eval-bad"
+expect_err eval_same_root    2 'holds the original traces' \
+    ./flowd eval "$IR" "$WORK/many" --trace-dir "$WORK/many"
+expect_err eval_model_no_provider 2 'needs a host that registers a provider' \
+    ./flowd eval "$IR" "$WORK/many" --model other-model-1 --trace-dir "$WORK/eval-bad"
 
 printf '\ncli PASS %d  FAIL %d\n' "$PASS" "$FAIL"
 [ "$FAIL" = "0" ]

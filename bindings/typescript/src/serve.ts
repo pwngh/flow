@@ -257,11 +257,11 @@ interface Parked {
 /**
  * Durable parking for suspended runs.
  *
- * A suspending tool makes `Runtime.run` return a `Suspension`; its token is a
- * handle to the suspended trace on disk, so resumption can happen later, in a
- * *different process* (a webhook, a scheduler) from a fresh Runtime built on the
- * same IR — flowd writes a new, linked trace and leaves the suspended one
- * untouched (flow-suspension(7)).
+ * A suspending tool makes `Runtime.run` return a `Suspension`; its token is an
+ * opaque id for the suspended trace on disk, so resumption can happen later, in
+ * a *different process* (a webhook, a scheduler) from a fresh Runtime built on
+ * the same IR and `traceDir` — flowd writes a new, linked trace and leaves the
+ * suspended one untouched (flow-suspension(7)).
  *
  *     const pending = new Pending(new FileStore("pending"));
  *
@@ -275,10 +275,14 @@ interface Parked {
  *     const final = pending.resume(rt, token, decision); // final value, or re-parks
  *
  * `park` stores the token plus any `context` the resumer needs to correlate the
- * callback. `resume` only proceeds for a token this store actually parked (so a
- * webhook can't be tricked into resuming an arbitrary path), claims the resume
- * atomically so a duplicate delivery can't resume twice, clears the parked entry
- * on completion, and re-parks if the run suspends again.
+ * callback. `resume` only proceeds for a token this store actually parked,
+ * claims the resume atomically so a duplicate delivery can't resume twice,
+ * clears the parked entry on completion, and re-parks if the run suspends again.
+ *
+ * The runtime guards the same two things on its own: it resolves a token under
+ * the Runtime's `traceDir` and never opens it as a path, and it lets a token
+ * resume once (R159 after that). The store adds the `context`, and it refuses
+ * tokens this deployment never parked.
  */
 export class Pending {
   constructor(private readonly store: Store) {}

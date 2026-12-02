@@ -80,6 +80,8 @@ interface Native {
     rt: unknown, flow: string, originalTraceDir: string, newTraceDir: string,
     newModelId: string | null,
   ): RunResult;
+  setTraceDir(rt: unknown, traceDir: string): number;
+  lastExecutionId(rt: unknown): string | null;
   destroy(rt: unknown): void;
 }
 
@@ -183,8 +185,9 @@ function readIr(irPathOrJson: string): { raw: string; doc: IrDoc } {
   return { raw, doc };
 }
 
+/** The tool's signature as the IR declares it: "(id: string) -> int". */
 function signatureOf(tool: IrTool): string {
-  const params = (tool.input ?? []).map((p) => p.type).join(", ");
+  const params = (tool.input ?? []).map((p) => `${p.name}: ${p.type}`).join(", ");
   return `(${params}) -> ${tool.output}`;
 }
 
@@ -230,8 +233,22 @@ export interface RuntimeOptions {
   traceDir?: string;
   /** Recorded with every registration (host-chosen). */
   implVersion?: string;
+  /**
+   * The signature each implementation was written against, per IR tool name,
+   * in Flow syntax: `"(id: string) -> int"` (parameter names optional). The
+   * runtime compares it with the loaded IR and registration throws
+   * FlowdRegistrationError (R153) when they differ, so an implementation
+   * written for an older IR fails at startup, not mid-run. A tool with no
+   * entry is registered with the loaded IR's own signature.
+   */
+  signatures?: Record<string, string>;
 }
 
+/**
+ * A suspended execution. `token` is an opaque id, not a path: store it and
+ * hand it back as it is. A Runtime on the same IR and `traceDir` can resume
+ * it, in this process or another, once.
+ */
 export class Suspension {
   constructor(
     readonly token: string,
@@ -254,6 +271,9 @@ export class Runtime {
     const { raw, doc } = readIr(irPathOrJson);
     this.traceDir = opts.traceDir ?? "traces";
     this.handle = native().loadIr(raw);
+    // The runtime resolves suspension tokens under this directory, so a
+    // fresh Runtime can resume a run another process suspended.
+    native().setTraceDir(this.handle, this.traceDir);
     const ver = opts.implVersion ?? null;
     this.flows = (doc.flows ?? []).map((f) => f.name);
 
@@ -270,7 +290,7 @@ export class Runtime {
         );
       }
       const fn = this.wrap(tool.name, method);
-      const sig = signatureOf(tool);
+      const sig = opts.signatures?.[tool.name] ?? signatureOf(tool);
       const rc =
         tool.effect.level === "model"
           ? native().registerModel(this.handle, tool.name, sig, fn, ver)
@@ -280,8 +300,10 @@ export class Runtime {
             );
       if (rc !== 0) {
         this.close();
+        const detail =
+          rc === 153 ? ` (declared '${sig}', the IR declares '${signatureOf(tool)}')` : "";
         throw new FlowdRegistrationError(
-          `registering '${tool.name}': ${REGISTER_CODES[rc] ?? `code ${rc}`}`,
+          `registering '${tool.name}': ${REGISTER_CODES[rc] ?? `code ${rc}`}${detail}`,
           String(rc),
         );
       }
@@ -370,7 +392,15 @@ export class Runtime {
     return this.finish(r);
   }
 
-  /** Resume a suspended flow. Writes a new trace; the original is untouched. */
+  /**
+   * Resume a suspended flow. Writes a new trace; the original is untouched.
+   * The runtime looks `token` up under this Runtime's `traceDir` and never
+   * opens it as a path. A token resumes once: after a resume completes or
+   * suspends again, a second resume throws FlowdError with code R159. So
+   * does one after a resume that failed once a step past the gate had
+   * started. A resume that fails before that (a decision of the wrong type)
+   * leaves the token usable.
+   */
   resume(token: string, decision: unknown): unknown {
     this.checkOpen();
     const r = native().resume(this.handle, token, JSON.stringify(decision ?? null));
@@ -400,6 +430,19 @@ export class Runtime {
       opts?.model ?? null,
     );
     return this.finish(r);
+  }
+
+  /**
+   * The execution id of the record the most recent `run`, `resume` or
+   * `replay` wrote, or null if that call wrote no trace. The record is
+   * `<traceDir>/<flow>/<executionId>`. A suspended or failed run reports its
+   * record too; a resume reports the new one. A call this binding refuses
+   * before it reaches the runtime, such as `replay` without `flow` on a
+   * runtime with several flows, leaves the value unchanged.
+   */
+  get lastExecutionId(): string | null {
+    this.checkOpen();
+    return native().lastExecutionId(this.handle);
   }
 
   private soleFlow(): string {

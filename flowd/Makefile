@@ -14,7 +14,7 @@
 #                from C, or via the Python and TypeScript bindings.
 #   flowd        The CLI binary. Links statically against libflowd.a.
 #                Surface: --version, --help, plus the run, trace,
-#                rerun, replay and diff subcommands and the test-only
+#                rerun, eval, replay and diff subcommands and the test-only
 #                --load-ir, all wired through libflowd's public API.
 #
 # To build from a clean checkout:
@@ -81,8 +81,8 @@ CLI_OBJS = src/main.o
 
 # Test binaries link against libflowd.a. They live under tests/api/
 # and are built as part of `make test`.
-TEST_OBJS = tests/api/test_value.o tests/api/test_exec.o tests/api/test_trace.o tests/api/test_gateway.o tests/api/test_suspension.o tests/api/test_anthropic.o tests/api/test_budget_cancel.o tests/api/test_replay_restore.o tests/api/test_cli_model.o tests/api/mock_server.o
-TEST_BINS = tests/api/test_value tests/api/test_exec tests/api/test_trace tests/api/test_gateway tests/api/test_suspension tests/api/test_anthropic tests/api/test_budget_cancel tests/api/test_replay_restore tests/api/test_cli_model
+TEST_OBJS = tests/api/test_value.o tests/api/test_exec.o tests/api/test_trace.o tests/api/test_gateway.o tests/api/test_suspension.o tests/api/test_anthropic.o tests/api/test_budget_cancel.o tests/api/test_replay_restore.o tests/api/test_execution_id.o tests/api/test_resume_after_gate.o tests/api/test_signature.o tests/api/test_cli_model.o tests/api/mock_server.o
+TEST_BINS = tests/api/test_value tests/api/test_exec tests/api/test_trace tests/api/test_gateway tests/api/test_suspension tests/api/test_anthropic tests/api/test_budget_cancel tests/api/test_replay_restore tests/api/test_execution_id tests/api/test_resume_after_gate tests/api/test_signature tests/api/test_cli_model
 
 # ---------------------------------------------------------------------
 # Top-level targets
@@ -118,10 +118,10 @@ src/stub_host.o: src/stub_host.c src/stub_host.h src/flowd.h src/ir_load.h src/r
 src/value.o: src/value.c src/value.h src/util.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/value.c
 
-src/ir_load.o: src/ir_load.c src/ir_load.h src/value.h src/util.h src/cjson/cJSON.h
+src/ir_load.o: src/ir_load.c src/ir_load.h src/runtime_internal.h src/value.h src/util.h src/cjson/cJSON.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/ir_load.c
 
-src/exec.o: src/exec.c src/exec.h src/ir_load.h src/value.h src/util.h src/trace.h src/cjson/cJSON.h
+src/exec.o: src/exec.c src/exec.h src/ir_load.h src/runtime_internal.h src/value.h src/util.h src/trace.h src/cjson/cJSON.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/exec.c
 
 src/trace.o: src/trace.c src/trace.h src/value.h src/util.h src/cjson/cJSON.h
@@ -133,7 +133,7 @@ src/gateway.o: src/gateway.c src/gateway.h src/flowd.h src/util.h
 src/adapters/anthropic.o: src/adapters/anthropic.c src/adapters/anthropic.h src/flowd.h src/cjson/cJSON.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/adapters/anthropic.c
 
-src/flowd.o: src/flowd.c src/flowd.h src/exec.h src/gateway.h src/ir_load.h src/util.h
+src/flowd.o: src/flowd.c src/flowd.h src/exec.h src/gateway.h src/ir_load.h src/runtime_internal.h src/util.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/flowd.c
 
 src/main.o: src/main.c src/flowd.h src/adapters/anthropic.h src/ir_load.h src/value.h src/trace.h src/util.h src/stub_host.h src/cjson/cJSON.h
@@ -198,6 +198,25 @@ tests/api/test_replay_restore.o: tests/api/test_replay_restore.c src/flowd.h
 
 tests/api/test_replay_restore: tests/api/test_replay_restore.o libflowd.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_replay_restore.o libflowd.a $(LDLIBS)
+
+tests/api/test_execution_id.o: tests/api/test_execution_id.c src/flowd.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ tests/api/test_execution_id.c
+
+tests/api/test_execution_id: tests/api/test_execution_id.o libflowd.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_execution_id.o libflowd.a $(LDLIBS)
+
+tests/api/test_resume_after_gate.o: tests/api/test_resume_after_gate.c src/flowd.h src/trace.h src/util.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ tests/api/test_resume_after_gate.c
+
+tests/api/test_resume_after_gate: tests/api/test_resume_after_gate.o libflowd.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_resume_after_gate.o libflowd.a $(LDLIBS)
+
+tests/api/test_signature.o: tests/api/test_signature.c src/flowd.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ tests/api/test_signature.c
+
+tests/api/test_signature: tests/api/test_signature.o libflowd.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_signature.o libflowd.a $(LDLIBS)
+
 
 tests/api/test_cli_model.o: tests/api/test_cli_model.c tests/api/mock_server.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ tests/api/test_cli_model.c

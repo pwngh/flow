@@ -5,10 +5,12 @@
  * (execute a flow from a compiled IR against type-directed stub tools,
  * writing a full trace), `trace` (print a readable view of one
  * recorded run), `rerun` (re-execute a recorded run and write a new
- * trace), `replay` (strict-compare two trace dirs and exit non-zero on
- * any divergence), and `diff` (report per-node differences between two
- * traces). Note that `replay` here only compares existing traces;
- * `rerun` is the subcommand that re-executes one, through flowd_replay.
+ * trace), `eval` (re-execute every recorded run under a directory and
+ * report what changed), `replay` (strict-compare two trace dirs and
+ * exit non-zero on any divergence), and `diff` (report per-node
+ * differences between two traces). Note that `replay` here only
+ * compares existing traces; `rerun` and `eval` are the subcommands
+ * that re-execute them, through flowd_replay.
  * Production execution with real tool behavior happens through libflowd,
  * called from a host program or a language binding — the host owns the
  * tool implementations; `run`'s stubs make the flowc -> flowd chain
@@ -23,6 +25,7 @@
  */
 
 #include <dirent.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +53,7 @@ print_help(void)
         "  run           execute a flow from a compiled IR and write a trace\n"
         "  trace         print a readable view of one recorded run\n"
         "  rerun         re-execute a recorded run and write a new trace\n"
+        "  eval          re-execute every recorded run and report what changed\n"
         "  replay        strict-compare two trace dirs (exit 1 on any divergence)\n"
         "  diff          compare two traces and report per-node differences\n"
         "\n"
@@ -79,6 +83,18 @@ print_help(void)
         "                  host, only claude-* models work, through the built-in\n"
         "                  Anthropic adapter, and ANTHROPIC_API_KEY must be set.\n"
         "      --trace-dir root for the new trace (default: ./traces-rerun)\n"
+        "\n"
+        "eval:\n"
+        "  flowd eval <ir.json> <traces_dir> [--model ID] [--trace-dir DIR]\n"
+        "             [--json]\n"
+        "      Re-executes every completed run under <traces_dir> whose flow\n"
+        "      the IR declares, diffs each against its original, and prints\n"
+        "      how many runs changed and which steps changed how often.\n"
+        "      Exits 0 when nothing changed, 1 when something did, and 2 when\n"
+        "      a run could not be replayed.\n"
+        "      --model     as for rerun\n"
+        "      --trace-dir root for the new traces (default: ./traces-eval)\n"
+        "      --json      print the report as JSON\n"
         "\n"
         "replay / diff:\n"
         "  flowd replay <trace_a> <trace_b>   strict compare; exit 1 on divergence\n"
@@ -664,8 +680,140 @@ cmd_rerun(int argc, char **argv)
     return rc;
 }
 
+/* One difference between two traces: where it is, and the JSON object
+ * that reports it. */
+typedef struct {
+    char *path;
+    char *json;
+} divergence_t;
+
+typedef struct {
+    divergence_t *v;
+    size_t        n;
+    size_t        cap;
+} divergence_list_t;
+
+static void
+divergence_list_free(divergence_list_t *l)
+{
+    for (size_t i = 0; i < l->n; i++) {
+        free(l->v[i].path);
+        free(l->v[i].json);
+    }
+    free(l->v);
+    l->v = NULL; l->n = 0; l->cap = 0;
+}
+
+/* printf into a fresh heap string. NULL on failure. */
+static char *
+fmt_alloc(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (n < 0) return NULL;
+    char *out = malloc((size_t)n + 1u);
+    if (out == NULL) return NULL;
+    va_start(ap, fmt);
+    vsnprintf(out, (size_t)n + 1u, fmt, ap);
+    va_end(ap);
+    return out;
+}
+
+/* Append one divergence. Takes ownership of both strings and drops
+ * them if either is NULL or the list cannot grow. */
+static void
+divergence_add(divergence_list_t *l, char *path, char *json)
+{
+    if (path != NULL && json != NULL && l->n == l->cap) {
+        size_t ncap = l->cap ? l->cap * 2u : 8u;
+        divergence_t *g = realloc(l->v, ncap * sizeof *g);
+        if (g != NULL) { l->v = g; l->cap = ncap; }
+    }
+    if (path == NULL || json == NULL || l->n == l->cap) {
+        free(path); free(json);
+        return;
+    }
+    l->v[l->n].path = path;
+    l->v[l->n].json = json;
+    l->n++;
+}
+
+/* Compare two open traces and list every divergence, manifest fields
+ * first and then nodes in execution order. */
+static void
+compare_traces(const trace_reader_t *ra, const trace_reader_t *rb,
+               divergence_list_t *out)
+{
+    const cJSON *ma = trace_reader_manifest(ra);
+    const cJSON *mb = trace_reader_manifest(rb);
+
+    /* Compare one manifest field by its compact-printed JSON: both
+     * sides went through the same canonical writer, so a byte strcmp
+     * is a structural compare. A missing field reads as the literal
+     * "null" so absent-vs-present still registers as a divergence. */
+    static const char *const fields[] = {
+        "flow", "ir_hash", "input_hash", "output_hash", "status",
+        "node_count"
+    };
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
+        const char *key = fields[i];
+        cJSON *va = cJSON_GetObjectItemCaseSensitive(ma, key);
+        cJSON *vb = cJSON_GetObjectItemCaseSensitive(mb, key);
+        char *sa = va ? cJSON_PrintUnformatted(va) : strdup("null");
+        char *sb = vb ? cJSON_PrintUnformatted(vb) : strdup("null");
+        if (sa && sb && strcmp(sa, sb) != 0) {
+            divergence_add(out, fmt_alloc("manifest.%s", key),
+                fmt_alloc("{\"path\": \"manifest.%s\", \"a\": %s, "
+                          "\"b\": %s}", key, sa, sb));
+        }
+        free(sa); free(sb);
+    }
+
+    /* Walk nodes pairwise, up to max(na, nb). Both-absent is not a
+     * divergence (it just means we've gone past both sides' node
+     * counts); one-present-one-absent is a divergence. */
+    size_t na = trace_reader_node_count(ra);
+    size_t nb = trace_reader_node_count(rb);
+    size_t nmax = na > nb ? na : nb;
+    for (size_t i = 0; i < nmax; i++) {
+        char nid[24]; snprintf(nid, sizeof nid, "n%zu", i);   /* n + up to 20 size_t digits + NUL */
+        cJSON *na_j = trace_reader_node(ra, nid);
+        cJSON *nb_j = trace_reader_node(rb, nid);
+        if (!na_j && !nb_j) continue;
+        if (!na_j || !nb_j) {
+            divergence_add(out, fmt_alloc("nodes.%s", nid),
+                fmt_alloc("{\"path\": \"nodes.%s\", "
+                          "\"a_present\": %s, \"b_present\": %s}",
+                          nid,
+                          na_j ? "true" : "false",
+                          nb_j ? "true" : "false"));
+            cJSON_Delete(na_j); cJSON_Delete(nb_j);
+            continue;
+        }
+        /* Divergence between two runs shows up in the recorded
+         * invocations (the inputs/output JSON of each tool call), so
+         * compare that array via the same compact-print-then-strcmp
+         * canonicalization as the manifest fields. If a node has no
+         * invocations array, fall back to comparing the whole node. */
+        cJSON *inva = cJSON_GetObjectItemCaseSensitive(na_j, "invocations");
+        cJSON *invb = cJSON_GetObjectItemCaseSensitive(nb_j, "invocations");
+        char *sa = cJSON_PrintUnformatted(inva ? inva : na_j);
+        char *sb = cJSON_PrintUnformatted(invb ? invb : nb_j);
+        if (sa && sb && strcmp(sa, sb) != 0) {
+            divergence_add(out, fmt_alloc("nodes.%s.invocations", nid),
+                fmt_alloc("{\"path\": \"nodes.%s.invocations\", "
+                          "\"a\": %s, \"b\": %s}", nid, sa, sb));
+        }
+        free(sa); free(sb);
+        cJSON_Delete(na_j); cJSON_Delete(nb_j);
+    }
+}
+
 /* Compare two traces and emit JSON divergences to stdout. Returns
- * the number of divergences (0 = identical). */
+ * the number of divergences (0 = identical), or -1 if a trace could
+ * not be read. */
 static int
 diff_traces(const char *path_a, const char *path_b, bool verbose)
 {
@@ -681,87 +829,21 @@ diff_traces(const char *path_a, const char *path_b, bool verbose)
         return -1;
     }
 
-    const cJSON *ma = trace_reader_manifest(ra);
-    const cJSON *mb = trace_reader_manifest(rb);
+    divergence_list_t list = {0};
+    compare_traces(ra, rb, &list);
+    int divergences = (int)list.n;
 
-    int divergences = 0;
     fputs("{\n  \"divergences\": [\n", stdout);
-    bool first = true;
-
-    /* Compare one manifest field by its compact-printed JSON: both
-     * sides went through the same canonical writer, so a byte strcmp
-     * is a structural compare. A missing field reads as the literal
-     * "null" so absent-vs-present still registers as a divergence. */
-    #define DIFF_FIELD(key) do {                                       \
-        cJSON *va = cJSON_GetObjectItemCaseSensitive(ma, key); \
-        cJSON *vb = cJSON_GetObjectItemCaseSensitive(mb, key); \
-        char *sa = va ? cJSON_PrintUnformatted(va) : strdup("null");   \
-        char *sb = vb ? cJSON_PrintUnformatted(vb) : strdup("null");   \
-        if (sa && sb && strcmp(sa, sb) != 0) {                          \
-            if (!first) fputs(",\n", stdout);                           \
-            first = false;                                              \
-            printf("    {\"path\": \"manifest.%s\", \"a\": %s, "       \
-                   "\"b\": %s}", key, sa, sb);                          \
-            divergences++;                                              \
-        }                                                               \
-        free(sa); free(sb);                                             \
-    } while (0)
-
-    DIFF_FIELD("flow");
-    DIFF_FIELD("ir_hash");
-    DIFF_FIELD("input_hash");
-    DIFF_FIELD("output_hash");
-    DIFF_FIELD("status");
-    DIFF_FIELD("node_count");
-    #undef DIFF_FIELD
-
-    /* Walk nodes pairwise, up to max(na, nb). Both-absent is not a
-     * divergence (it just means we've gone past both sides' node
-     * counts); one-present-one-absent is a divergence. */
-    size_t na = trace_reader_node_count(ra);
-    size_t nb = trace_reader_node_count(rb);
-    size_t nmax = na > nb ? na : nb;
-    for (size_t i = 0; i < nmax; i++) {
-        char nid[24]; snprintf(nid, sizeof nid, "n%zu", i);   /* n + up to 20 size_t digits + NUL */
-        cJSON *na_j = trace_reader_node(ra, nid);
-        cJSON *nb_j = trace_reader_node(rb, nid);
-        if (!na_j && !nb_j) continue;
-        if (!na_j || !nb_j) {
-            if (!first) fputs(",\n", stdout);
-            first = false;
-            printf("    {\"path\": \"nodes.%s\", "
-                   "\"a_present\": %s, \"b_present\": %s}",
-                   nid,
-                   na_j ? "true" : "false",
-                   nb_j ? "true" : "false");
-            divergences++;
-            cJSON_Delete(na_j); cJSON_Delete(nb_j);
-            continue;
-        }
-        /* Divergence between two runs shows up in the recorded
-         * invocations (the inputs/output JSON of each tool call), so
-         * compare that array via the same compact-print-then-strcmp
-         * canonicalization as the manifest fields. If a node has no
-         * invocations array, fall back to comparing the whole node. */
-        cJSON *inva = cJSON_GetObjectItemCaseSensitive(na_j, "invocations");
-        cJSON *invb = cJSON_GetObjectItemCaseSensitive(nb_j, "invocations");
-        char *sa = cJSON_PrintUnformatted(inva ? inva : na_j);
-        char *sb = cJSON_PrintUnformatted(invb ? invb : nb_j);
-        if (sa && sb && strcmp(sa, sb) != 0) {
-            if (!first) fputs(",\n", stdout);
-            first = false;
-            printf("    {\"path\": \"nodes.%s.invocations\", "
-                   "\"a\": %s, \"b\": %s}", nid, sa, sb);
-            divergences++;
-        }
-        free(sa); free(sb);
-        cJSON_Delete(na_j); cJSON_Delete(nb_j);
+    for (size_t i = 0; i < list.n; i++) {
+        if (i > 0) fputs(",\n", stdout);
+        printf("    %s", list.v[i].json);
     }
-    if (!first) fputc('\n', stdout);
+    if (list.n > 0) fputc('\n', stdout);
     fputs("  ],\n", stdout);
     printf("  \"divergence_count\": %d\n", divergences);
     fputs("}\n", stdout);
 
+    divergence_list_free(&list);
     trace_reader_close(ra);
     trace_reader_close(rb);
 
@@ -771,6 +853,392 @@ diff_traces(const char *path_a, const char *path_b, bool verbose)
     }
     diag_destroy(diag);
     return divergences;
+}
+
+/* `eval` subcommand: re-execute every recorded run under a directory,
+ * diff each against its original, and report what changed. The report
+ * is built as one JSON document; the text view is printed from it. */
+
+/* The last component of a path, ignoring trailing slashes. Heap. */
+static char *
+path_basename(const char *path)
+{
+    size_t end = strlen(path);
+    while (end > 1 && path[end - 1] == '/') end--;
+    size_t start = end;
+    while (start > 0 && path[start - 1] != '/') start--;
+    char *out = malloc(end - start + 1u);
+    if (out == NULL) return NULL;
+    memcpy(out, path + start, end - start);
+    out[end - start] = '\0';
+    return out;
+}
+
+/* What a step called: its tool, model or subflow. NULL for the input
+ * and output steps. */
+static const char *
+step_name(const cJSON *node)
+{
+    const char *name = json_str(node, "tool", NULL);
+    if (name == NULL) name = json_str(node, "model", NULL);
+    if (name == NULL) name = json_str(node, "callee_flow", NULL);
+    return name;
+}
+
+/* Count one changed step in the report's steps_changed array. Steps
+ * are told apart by flow, node id, kind and name, so the same node id
+ * reached on two branches is counted as two steps. */
+static void
+tally_step(cJSON *steps, const char *flow, const char *node_id,
+           const cJSON *node)
+{
+    const char *kind = json_str(node, "node_kind", "?");
+    const char *name = step_name(node);
+    cJSON *it = NULL;
+    cJSON_ArrayForEach(it, steps) {
+        const char *it_name = json_str(it, "name", NULL);
+        if (strcmp(json_str(it, "flow", ""), flow) == 0
+            && strcmp(json_str(it, "node", ""), node_id) == 0
+            && strcmp(json_str(it, "kind", ""), kind) == 0
+            && ((it_name == NULL && name == NULL)
+                || (it_name != NULL && name != NULL
+                    && strcmp(it_name, name) == 0))) {
+            cJSON *runs = cJSON_GetObjectItemCaseSensitive(it, "runs");
+            cJSON_SetNumberValue(runs, runs->valuedouble + 1.0);
+            return;
+        }
+    }
+    it = cJSON_CreateObject();
+    cJSON_AddStringToObject(it, "flow", flow);
+    cJSON_AddStringToObject(it, "node", node_id);
+    cJSON_AddStringToObject(it, "kind", kind);
+    if (name != NULL) cJSON_AddStringToObject(it, "name", name);
+    cJSON_AddNumberToObject(it, "runs", 1.0);
+    cJSON_AddItemToArray(steps, it);
+}
+
+/* Totals the report keeps while it walks the runs. */
+typedef struct {
+    size_t replayed;
+    size_t changed;
+    size_t output_changed;
+    size_t failed;
+    size_t skipped;
+} eval_totals_t;
+
+/* Diff a replay against its original and record the result on `run`:
+ * whether it changed, whether its output changed, and which steps
+ * changed. Changed steps are also counted in `steps`. The IR hash is
+ * left out: evaluating a new IR against old runs is a normal use, and
+ * a different IR alone changes nothing a run produced. */
+static void
+eval_compare(const trace_reader_t *orig, const char *new_dir,
+             const char *flow, cJSON *run, cJSON *steps,
+             eval_totals_t *tot, DiagStream *diag)
+{
+    trace_reader_t *rep = trace_reader_open(new_dir, "flowd-cli", diag);
+    if (rep == NULL) {
+        cJSON_AddStringToObject(run, "result", "failed");
+        cJSON_AddStringToObject(run, "error", "cannot read the new trace");
+        tot->failed++;
+        return;
+    }
+
+    divergence_list_t list = {0};
+    compare_traces(orig, rep, &list);
+
+    bool changed = false, output_changed = false;
+    cJSON *changed_steps = cJSON_CreateArray();
+    for (size_t i = 0; i < list.n; i++) {
+        const char *path = list.v[i].path;
+        if (strcmp(path, "manifest.ir_hash") == 0) continue;
+        changed = true;
+        if (strcmp(path, "manifest.output_hash") == 0) output_changed = true;
+        if (strncmp(path, "nodes.", 6) != 0) continue;
+
+        /* "nodes.n3" or "nodes.n3.invocations" -> "n3" */
+        char nid[24];
+        size_t len = strcspn(path + 6, ".");
+        if (len >= sizeof nid) len = sizeof nid - 1u;
+        memcpy(nid, path + 6, len);
+        nid[len] = '\0';
+
+        /* Label the step from the original; a step only the replay
+         * has is labelled from the replay. */
+        cJSON *node = trace_reader_node(orig, nid);
+        if (node == NULL) node = trace_reader_node(rep, nid);
+        tally_step(steps, flow, nid, node);
+        cJSON_AddItemToArray(changed_steps, cJSON_CreateString(nid));
+        cJSON_Delete(node);
+    }
+
+    cJSON_AddStringToObject(run, "result", changed ? "changed" : "same");
+    cJSON_AddBoolToObject(run, "output_changed", output_changed);
+    cJSON_AddItemToObject(run, "steps_changed", changed_steps);
+    tot->replayed++;
+    if (changed)        tot->changed++;
+    if (output_changed) tot->output_changed++;
+
+    divergence_list_free(&list);
+    trace_reader_close(rep);
+}
+
+/* Replay one recorded run and add its entry to the report. */
+static void
+eval_one(flowd_runtime *rt, const char *original, const char *trace_dir,
+         const char *model, cJSON *runs, cJSON *steps, eval_totals_t *tot,
+         DiagStream *diag)
+{
+    cJSON *run = cJSON_CreateObject();
+    cJSON_AddItemToArray(runs, run);
+    cJSON_AddStringToObject(run, "original", original);
+
+    trace_reader_t *orig = trace_reader_open(original, "flowd-cli", diag);
+    if (orig == NULL) {
+        cJSON_AddStringToObject(run, "result", "failed");
+        cJSON_AddStringToObject(run, "error", "cannot read the trace");
+        tot->failed++;
+        return;
+    }
+    const cJSON *manifest = trace_reader_manifest(orig);
+    const char *flow   = json_str(manifest, "flow", "");
+    const char *status = json_str(manifest, "status", "");
+    cJSON_AddStringToObject(run, "flow", flow);
+
+    /* Only a run that finished has an output to compare against, and
+     * only a flow this IR declares can be re-executed with it. */
+    char *reason = NULL;
+    if (flowd_flow_by_name(rt, flow) == NULL) {
+        reason = fmt_alloc("flow '%s' is not in this IR", flow);
+    } else if (strcmp(status, "complete") != 0) {
+        reason = fmt_alloc("status is '%s', not 'complete'", status);
+    }
+    if (reason != NULL) {
+        cJSON_AddStringToObject(run, "result", "skipped");
+        cJSON_AddStringToObject(run, "reason", reason);
+        free(reason);
+        tot->skipped++;
+        trace_reader_close(orig);
+        return;
+    }
+
+    /* Each replay gets its own root, named after the original's
+     * directory, so two replays never land in one directory even when
+     * execution ids are pinned. */
+    char *base = path_basename(original);
+    char *root = base ? path_join(trace_dir, base) : NULL;
+    char *new_dir = NULL, *err = NULL;
+    char *out = root ? rerun_trace(rt, flow, original, root, model,
+                                   &new_dir, &err)
+                     : NULL;
+    if (out == NULL || new_dir == NULL) {
+        cJSON *e = err ? cJSON_Parse(err) : NULL;
+        cJSON_AddStringToObject(run, "result", "failed");
+        if (e != NULL) cJSON_AddItemToObject(run, "error", e);
+        else cJSON_AddStringToObject(run, "error",
+                 out ? "the replay wrote no trace" : "the replay failed");
+        tot->failed++;
+    } else {
+        cJSON_AddStringToObject(run, "replay", new_dir);
+        eval_compare(orig, new_dir, flow, run, steps, tot, diag);
+    }
+
+    free(out); free(new_dir); free(err);
+    free(root); free(base);
+    trace_reader_close(orig);
+}
+
+/* Order for the steps_changed table: by flow, then by node number,
+ * then by kind and name. */
+static int
+step_cmp(const void *a, const void *b)
+{
+    const cJSON *x = *(cJSON *const *)a;
+    const cJSON *y = *(cJSON *const *)b;
+    int c = strcmp(json_str(x, "flow", ""), json_str(y, "flow", ""));
+    if (c != 0) return c;
+    unsigned long nx = strtoul(json_str(x, "node", "n0") + 1, NULL, 10);
+    unsigned long ny = strtoul(json_str(y, "node", "n0") + 1, NULL, 10);
+    if (nx != ny) return nx < ny ? -1 : 1;
+    c = strcmp(json_str(x, "kind", ""), json_str(y, "kind", ""));
+    if (c != 0) return c;
+    return strcmp(json_str(x, "name", ""), json_str(y, "name", ""));
+}
+
+static void
+sort_steps(cJSON *steps)
+{
+    int n = cJSON_GetArraySize(steps);
+    if (n < 2) return;
+    cJSON **v = malloc((size_t)n * sizeof *v);
+    if (v == NULL) return;
+    for (int i = 0; i < n; i++) v[i] = cJSON_DetachItemFromArray(steps, 0);
+    qsort(v, (size_t)n, sizeof *v, step_cmp);
+    for (int i = 0; i < n; i++) cJSON_AddItemToArray(steps, v[i]);
+    free(v);
+}
+
+/* Print the runs with the given result, one per line, under a heading.
+ * Prints nothing when there are none. */
+static void
+print_runs_with(const cJSON *runs, const char *result, const char *heading)
+{
+    bool any = false;
+    const cJSON *run = NULL;
+    cJSON_ArrayForEach(run, runs) {
+        if (strcmp(json_str(run, "result", ""), result) != 0) continue;
+        if (!any) { printf("\n%s\n", heading); any = true; }
+        printf("  %s", json_str(run, "original", "?"));
+        if (strcmp(result, "changed") == 0) {
+            const cJSON *oc =
+                cJSON_GetObjectItemCaseSensitive(run, "output_changed");
+            printf("  ->  %s  (%s)", json_str(run, "replay", "?"),
+                   cJSON_IsTrue(oc) ? "output changed"
+                                    : "steps changed, same output");
+        } else if (strcmp(result, "skipped") == 0) {
+            printf("  %s", json_str(run, "reason", "?"));
+        } else {
+            const cJSON *e = cJSON_GetObjectItemCaseSensitive(run, "error");
+            char *text = cJSON_IsString(e) ? strdup(cJSON_GetStringValue(e))
+                                           : cJSON_PrintUnformatted(e);
+            printf("  %s", text ? text : "?");
+            free(text);
+        }
+        putchar('\n');
+    }
+}
+
+static void
+print_eval_text(const cJSON *report)
+{
+    printf("runs replayed        %.0f\n", json_num(report, "runs_replayed"));
+    printf("runs changed         %.0f\n", json_num(report, "runs_changed"));
+    printf("runs output changed  %.0f\n",
+           json_num(report, "runs_output_changed"));
+    printf("runs failed          %.0f\n", json_num(report, "runs_failed"));
+    printf("runs skipped         %.0f\n", json_num(report, "runs_skipped"));
+
+    const cJSON *steps =
+        cJSON_GetObjectItemCaseSensitive(report, "steps_changed");
+    if (cJSON_GetArraySize(steps) > 0) {
+        printf("\nsteps changed\n");
+        const cJSON *st = NULL;
+        cJSON_ArrayForEach(st, steps) {
+            const char *name = json_str(st, "name", NULL);
+            double n = json_num(st, "runs");
+            printf("  %s  %s  %s", json_str(st, "flow", "?"),
+                   json_str(st, "node", "?"), json_str(st, "kind", "?"));
+            if (name != NULL) printf("  %s", name);
+            printf("  %.0f %s\n", n, n == 1.0 ? "run" : "runs");
+        }
+    }
+
+    const cJSON *runs = cJSON_GetObjectItemCaseSensitive(report, "runs");
+    print_runs_with(runs, "changed", "changed runs");
+    print_runs_with(runs, "failed",  "failed runs");
+    print_runs_with(runs, "skipped", "skipped runs");
+}
+
+static int
+cmd_eval(int argc, char **argv)
+{
+    const char *ir_path    = NULL;
+    const char *traces_dir = NULL;
+    const char *model      = NULL;
+    const char *trace_dir  = "traces-eval";
+    bool json = false;
+
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) {
+            model = argv[++i];
+        } else if (strcmp(argv[i], "--trace-dir") == 0 && i + 1 < argc) {
+            trace_dir = argv[++i];
+        } else if (strcmp(argv[i], "--json") == 0) {
+            json = true;
+        } else if (argv[i][0] != '-' && ir_path == NULL) {
+            ir_path = argv[i];
+        } else if (argv[i][0] != '-' && traces_dir == NULL) {
+            traces_dir = argv[i];
+        } else {
+            fprintf(stderr, "flowd eval: unexpected argument '%s'\n",
+                    argv[i]);
+            return 2;
+        }
+    }
+    if (ir_path == NULL || traces_dir == NULL) {
+        fputs("flowd: eval <ir.json> <traces_dir> [--model ID] "
+              "[--trace-dir DIR] [--json]\n", stderr);
+        return 2;
+    }
+
+    DiagStream *diag = diag_create();
+    diag_set_max_errors(diag, 0);
+    diag_attach_stderr(diag);
+    flowd_runtime *rt = flowd_load_ir_file(ir_path, diag);
+    if (rt == NULL) { diag_destroy(diag); return 2; }
+
+    /* Every exit below is 2 unless the runs were replayed: 1 is kept
+     * for "something changed", so a CI gate can tell the two apart. */
+    cli_provider_t provider;
+    run_list_t found = {0};
+    /* <traces_dir> may also be one run's own directory. */
+    if (!run_list_add(&found, strdup(traces_dir))) {
+        run_list_scan(&found, traces_dir);
+    }
+    int rc = 2;
+
+    if (found.n == 0) {
+        fprintf(stderr, "flowd eval: no recorded runs under %s\n",
+                traces_dir);
+    } else if (same_dir(traces_dir, trace_dir)) {
+        fprintf(stderr, "flowd eval: --trace-dir %s holds the original "
+                        "traces; pick another directory\n", trace_dir);
+    } else if (model == NULL
+               || cli_register_provider(rt, "eval", model, &provider) == 0) {
+        cJSON *runs  = cJSON_CreateArray();
+        cJSON *steps = cJSON_CreateArray();
+        eval_totals_t tot = {0};
+        for (size_t i = 0; i < found.n; i++) {
+            eval_one(rt, found.v[i].dir, trace_dir, model, runs, steps,
+                     &tot, diag);
+        }
+        sort_steps(steps);
+
+        cJSON *report = cJSON_CreateObject();
+        cJSON_AddNumberToObject(report, "runs_replayed", (double)tot.replayed);
+        cJSON_AddNumberToObject(report, "runs_changed", (double)tot.changed);
+        cJSON_AddNumberToObject(report, "runs_output_changed",
+                                (double)tot.output_changed);
+        cJSON_AddNumberToObject(report, "runs_failed", (double)tot.failed);
+        cJSON_AddNumberToObject(report, "runs_skipped", (double)tot.skipped);
+        cJSON_AddItemToObject(report, "steps_changed", steps);
+        cJSON_AddItemToObject(report, "runs", runs);
+
+        if (json) {
+            char *text = cJSON_Print(report);
+            if (text) printf("%s\n", text);
+            free(text);
+        } else {
+            print_eval_text(report);
+        }
+        fflush(stdout);
+        cJSON_Delete(report);
+
+        if (tot.failed > 0) {
+            fprintf(stderr, "flowd eval: %zu %s could not be replayed\n",
+                    tot.failed, tot.failed == 1 ? "run" : "runs");
+        } else if (tot.replayed == 0) {
+            fprintf(stderr, "flowd eval: no run under %s could be replayed "
+                            "with %s\n", traces_dir, ir_path);
+        } else {
+            rc = tot.changed > 0 ? 1 : 0;
+        }
+    }
+
+    run_list_free(&found);
+    flowd_destroy(rt);
+    diag_destroy(diag);
+    return rc;
 }
 
 /* replay <trace_a> <trace_b>: strict equality. Exit 0 only if no
@@ -877,6 +1345,9 @@ main(int argc, char **argv)
     }
     if (strcmp(argv[1], "rerun") == 0) {
         return cmd_rerun(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "eval") == 0) {
+        return cmd_eval(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "replay") == 0) {
         return cmd_replay(argc - 2, argv + 2);

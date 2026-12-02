@@ -1,0 +1,76 @@
+{
+  "ir_version": "1.0",
+  "compiled_at": "2026-12-02T05:19:37Z",
+  "source_file": "bindings/python/tests/fixtures/spend_else.flow",
+  "types": [],
+  "tools": [
+    {
+      "name": "ask",
+      "input": [
+        {"name": "q", "type": "string"}
+      ],
+      "output": "string",
+      "effect": {
+        "level": "model",
+        "model": "m1"
+      }
+    },
+    {
+      "name": "notify",
+      "input": [
+        {"name": "what", "type": "string"}
+      ],
+      "output": "bool",
+      "effect": {
+        "level": "mutation"
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "spend_else",
+      "params": [
+        {"name": "it", "type": "string", "implicit": true}
+      ],
+      "output": "bool",
+      "bindings": [
+        {
+          "name": "a",
+          "expr": {
+            "kind": "try_else",
+            "try": {
+              "kind": "call",
+              "tool": "ask",
+              "args": [
+                {
+                  "field": "q",
+                  "value": {
+                    "kind": "path",
+                    "segments": ["it"]
+                  }
+                }
+              ]
+            },
+            "else": {
+              "kind": "path",
+              "segments": ["it"]
+            }
+          }
+        }
+      ],
+      "return": {
+        "kind": "call",
+        "tool": "notify",
+        "args": [
+          {
+            "field": "what",
+            "value": {
+              "kind": "path",
+              "segments": ["a"]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

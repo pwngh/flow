@@ -439,6 +439,21 @@ new_node(trace_writer_t *w, const char *kind, const char *effect_level)
     return n;
 }
 
+char *
+trace_execution_dir(const char *trace_root, const char *flow_name,
+                    const char *execution_id)
+{
+    if (!trace_root || !flow_name || !execution_id) return NULL;
+    char *sl = slug(flow_name);
+    if (!sl) return NULL;
+    size_t n = strlen(trace_root) + 1u + strlen(sl) + 1u +
+               strlen(execution_id) + 1u;
+    char *dir = malloc(n);
+    if (dir) snprintf(dir, n, "%s/%s/%s", trace_root, sl, execution_id);
+    free(sl);
+    return dir;
+}
+
 static node_acc_t *
 find_node(trace_writer_t *w, const char *id)
 {
@@ -504,6 +519,7 @@ fail:
 }
 
 const char *trace_writer_dir         (const trace_writer_t *w) { return w ? w->trace_dir    : NULL; }
+const char *trace_writer_execution_id(const trace_writer_t *w) { return w ? w->execution_id : NULL; }
 const char *trace_writer_last_node_id(const trace_writer_t *w) {
     return (w && w->n_nodes > 0) ? w->nodes[w->n_nodes - 1]->node_id : NULL;
 }
@@ -1116,6 +1132,21 @@ trace_reader_invocation_output(const trace_reader_t *r,
     if (!inv) { cJSON_Delete(node); return NULL; }
     cJSON *out_enc = cJSON_GetObjectItemCaseSensitive(inv, "output");
     char *out = resolve_invocation_value(r, out_enc);
+    cJSON_Delete(node);
+    return out;
+}
+
+char *
+trace_reader_node_error(const trace_reader_t *r, const char *node_id)
+{
+    if (!r || !node_id) return NULL;
+    cJSON *node = trace_reader_node(r, node_id);
+    if (!node) return NULL;
+    char *out = NULL;
+    cJSON *errs = cJSON_GetObjectItemCaseSensitive(node, "errors");
+    cJSON *msg  = cJSON_IsObject(errs)
+        ? cJSON_GetObjectItemCaseSensitive(errs, "message") : NULL;
+    if (cJSON_IsString(msg)) out = strdup(cJSON_GetStringValue(msg));
     cJSON_Delete(node);
     return out;
 }

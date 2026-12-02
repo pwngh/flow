@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { Runtime, Suspension } = require("../dist/index.js");
+const { Runtime, Suspension, FlowdError } = require("../dist/index.js");
 
 const FIX = path.join(__dirname, "fixtures");
 const ir = (n) => path.join(FIX, `${n}.ir.json`);
@@ -49,4 +49,37 @@ test("resume writes a new trace, leaving the original (two exec dirs)", () => {
   rt.close();
   const execs = fs.readdirSync(path.join(td, "gate")).filter((d) => d.startsWith("exec_"));
   assert.equal(execs.length, 2);
+});
+
+test("the token is an id, not a path, and resumes once from a fresh runtime", () => {
+  const td = tmp();
+  const rt = gateRuntime(td);
+  const s = rt.run("approve?");
+  const executionId = rt.lastExecutionId;
+  rt.close();
+  assert.ok(!s.token.includes(td) && !s.token.startsWith("/"));
+  assert.deepEqual(s.token.split("/").slice(0, 2), ["gate", executionId]);
+
+  const decision = { approver: "a@b", ok: true };
+  const rt2 = gateRuntime(td); // another process, a later request
+  assert.deepEqual(rt2.resume(s.token, decision), decision);
+  assert.throws(() => rt2.resume(s.token, decision), (e) => e instanceof FlowdError && e.code === "R159");
+  rt2.close();
+});
+
+test("resume opens no path the caller supplies", () => {
+  const td = tmp();
+  const rt = gateRuntime(td);
+  const s = rt.run("approve?");
+  const [flow, execution, id] = s.token.split("/");
+  const record = path.join(td, flow, execution, "suspensions", `${id}.json`);
+  assert.ok(fs.existsSync(record));
+  for (const bad of [record, `${flow}/${execution}/../../../x`, `nope/${execution}/${id}`, ""]) {
+    assert.throws(
+      () => rt.resume(bad, { approver: "x", ok: true }),
+      (e) => e instanceof FlowdError && e.code === "R155" && /token/.test(e.message),
+    );
+  }
+  assert.deepEqual(fs.readdirSync(path.join(td, flow)), [execution]); // nothing resumed
+  rt.close();
 });

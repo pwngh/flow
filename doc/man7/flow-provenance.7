@@ -66,7 +66,8 @@ id supplied to
 .BR flowd_replay );
 otherwise the recorded output is restored like any other.
 .PP
-Every node a replay or resume writes carries a
+Every node a replay writes, and every node a resume takes from the
+suspended trace, carries a
 .I replay_of
 cross-reference \(em the original trace dir, the original node id,
 and a
@@ -76,7 +77,9 @@ of
 (the output came from the recorded trace) or
 .B re_invoked
 (the node was executed again).  A reviewer can therefore tell, node
-by node, what was reproduced versus recomputed.
+by node, what was reproduced versus recomputed.  The nodes a resume
+runs after the suspension point are new work and carry no
+.IR replay_of .
 .PP
 .B Resume
 continues a run that suspended at an
@@ -90,7 +93,17 @@ its execution id tagged
 .I resumed_from
 pointer to the suspended trace.  Nodes recorded before the
 suspension are restored, the suspended node takes the host's
-injected decision, and nodes after it run live.
+injected decision, and nodes after it run live.  A call that failed
+before the suspension and was caught by
+.B try/else
+is restored as the same failure; the tool is not called again.
+.PP
+A suspended trace has no output, so
+.B flowd_replay
+refuses it with
+.BR R158 .
+Resume it and replay the resumed trace, whose suspension node holds
+the decision and is restored like any other node.
 .PP
 .B Integrity guard.
 Before a replay or resume restores a node's recorded output, the

@@ -323,7 +323,9 @@ flow_resume_hosted(const char *ir, const char *token, const char *decision,
     js_host host;
     if (install_js_host(rt, &host) != 0) { flowd_destroy(rt); return NULL; }
 
-    (void)trace_dir;   /* flowd_resume derives the new trace dir from the token */
+    /* The token is an id, not a path: tell the runtime which trace
+     * directory to look it up under. The resumed trace lands there too. */
+    flowd_set_trace_dir(rt, trace_dir);
     char *susp = NULL;
     char *out = flowd_resume(rt, token, decision, &susp);
     if (out == NULL) {

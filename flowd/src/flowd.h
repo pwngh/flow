@@ -174,15 +174,21 @@ flowd_runtime *flowd_load_ir(const char *ir_json);
  *
  *   R151   effect-level mismatch with the IR's declaration
  *   R152   no tool of this name in the IR
- *   R153   signature mismatch (reserved; never emitted — see below)
+ *   R153   signature mismatch with the IR's declaration
  *
- * signature is the tool's input/output type written in Flow's
- * surface syntax, e.g. "(string) -> CreditHistory". It is currently
- * INERT: the implementation accepts it for ABI stability but does
- * not cross-check it against the IR's tool decl, so a signature that
- * disagrees with the IR is silently accepted and R153 is never
- * returned. The runtime relies on the type checker's guarantees over
- * the compiled IR instead. impl_version is host-chosen and recorded
+ * signature says what the implementation accepts and returns, in
+ * Flow's surface syntax: "(string) -> CreditHistory", or with
+ * parameter names, "(id: string) -> CreditHistory". The runtime
+ * compares it with the tool the IR declares: the same number of
+ * parameters, each of the same type in the same order, the same
+ * parameter names where the signature gives them, and the same output
+ * type. A type is a primitive, a declared type name, or a list "[T]";
+ * whitespace is ignored. On a mismatch the tool is not registered, the
+ * call returns 153, and flowd_last_error_json holds a message with
+ * both signatures. NULL or an empty signature declares nothing and is
+ * not checked.
+ *
+ * impl_version is host-chosen and recorded
  * in every trace this runtime produces; the runtime accepts version
  * drift across executions but records it.
  */
@@ -266,23 +272,42 @@ int flowd_set_redactor(flowd_runtime    *rt,
                        void             *user_ctx);
 
 /*
- * Set a cumulative budget for runs on this runtime. Each limit caps a
- * run's total across all model calls; a limit of 0 means "no limit" for
- * that dimension. Enforcement is a pre-call check against already-
- * accumulated usage using strict ">": the model call that first pushes
- * cumulative usage past a limit still completes (and is accounted and
- * cached); it is the NEXT model call whose pre-check fails with R161,
- * causing the run to return NULL (inspect flowd_last_error_json).
- * Consequently a run whose only model call by itself exceeds a limit
- * never trips the check and returns its output normally. Usage resets
- * at the start of each run, so the budget is per-run. Token/cost figures
- * come from metrics-reporting provider adapters; cached model calls
- * count too. Returns 0, or 150 on a NULL runtime.
+ * Set a per-run budget for runs on this runtime. Each limit caps a
+ * run's total across all its model calls: tokens (tokens_in plus
+ * tokens_out), cost in cents, and the time spent in model calls. A
+ * limit of 0 means no limit for that dimension.
+ *
+ * After each model call the runtime adds its usage to the run's totals.
+ * When a total goes past its limit (strictly greater), the run stops
+ * there: that call's node fails with R161, try/else does not catch it,
+ * no later step runs, and the run returns NULL. flowd_last_error_json
+ * names the limit, the total and the cap. The node keeps the usage it
+ * recorded, so the manifest's budget_summary counts what was spent.
+ *
+ * Usage resets at the start of each run, resume and replay. Token and
+ * cost figures come from provider adapters that report metrics
+ * (invoke_with_metrics); a model registered with flowd_register_model
+ * reports none. Cached model calls count too. Calling this again
+ * replaces the limits; all zeros removes them. Returns 0, or 150 on a
+ * NULL runtime.
  */
 int flowd_set_budget(flowd_runtime *rt,
                      uint64_t       tokens_limit,
                      double         cost_cents_limit,
                      uint64_t       elapsed_ms_limit);
+
+/*
+ * Set the handle's trace root: the directory flowd_resume resolves a
+ * suspension token under, and writes the resumed trace to. It is the
+ * same directory the suspended run was given as trace_dir.
+ *
+ * A run with a trace_dir sets the root too, so a token can be resumed
+ * on the handle that produced it with no further call. A fresh handle
+ * (another process, a later request) has no root until this is called.
+ * NULL or "" clears it. Returns 0, or 150 on a NULL runtime or an
+ * allocation failure.
+ */
+int flowd_set_trace_dir(flowd_runtime *rt, const char *trace_dir);
 
 /*
  * Request cooperative cancellation of the in-progress run on this
@@ -312,6 +337,15 @@ int flowd_cancel(flowd_runtime *rt);
  *                      "suspended" forever; resumption never
  *                      mutates it. On completion or error,
  *                      *suspension_token is set to NULL.
+ *
+ *                      The token is an opaque id, not a path. Store
+ *                      it and hand it back unchanged. A run given no
+ *                      trace_dir cannot be resumed and returns NULL
+ *                      here even when it suspends.
+ *
+ * A run given a trace_dir also makes it the handle's trace root, the
+ * directory flowd_resume resolves tokens under (see
+ * flowd_set_trace_dir).
  *
  * Returns the flow's output as a heap-allocated JSON string on
  * completion (caller frees), or NULL on suspension or error.
@@ -359,6 +393,13 @@ char *flowd_run_named(flowd_runtime *rt,
  * success (caller frees), or NULL on error. Inspect
  * flowd_last_error_json for the cause.
  *
+ * A suspension node in the record is restored with its recorded
+ * decision, so the record of a resumed run replays like any other. A
+ * record whose status is "suspended" has no decision and no output;
+ * replaying it fails with R158. Resume it, then replay the resumed
+ * record. new_trace_dir must be a directory the runtime can write:
+ * replay restores nodes through the trace it writes.
+ *
  * Every node in the new trace carries a `replay_of` cross-reference
  * pointing at the corresponding node in the original: nodes restored
  * from the original record it with reason "restored_from_trace", and
@@ -382,13 +423,31 @@ char *flowd_replay(flowd_runtime *rt,
  * node, the nodes restored up to (and including) the suspended
  * await point, and the synthesized output node. Nodes that run live
  * after the suspension point carry NO `replay_of` (unlike replay,
- * where every node is linked). The original suspended trace is
- * unchanged — its manifest stays
+ * where every node is linked). Steps before the suspension are not
+ * run again: a mutation is not repeated, and a failure that try/else
+ * caught is restored as the same failure. The original suspended
+ * trace is unchanged — its manifest stays
  * "suspended" forever: the trace store is append-only, so history
  * is extended (a new sibling trace), never edited in place.
  *
  *   token            from a prior flowd_run / flowd_resume's
- *                    suspension_token out-parameter.
+ *                    suspension_token out-parameter. The runtime
+ *                    checks its shape and looks the suspension up
+ *                    under the handle's trace root (see
+ *                    flowd_set_trace_dir). It never opens a path the
+ *                    caller supplies: a token that is a path, names
+ *                    another flow, or matches no suspension under the
+ *                    root fails with R155.
+ *
+ *                    A token resumes once. When a resume completes or
+ *                    suspends again, the token is spent and a second
+ *                    resume fails with R159. So does a resume that
+ *                    failed after a step past the gate started: a
+ *                    retry would repeat that step. A resume that
+ *                    fails before that (a decision of the wrong type)
+ *                    leaves the token usable, so the host can retry.
+ *                    Two resumes racing on one token: one runs, the
+ *                    other fails with R159.
  *   decision_json    JSON value injected at the suspension point.
  *                    Must conform to the suspended tool's declared
  *                    output type; type mismatch is R155.
@@ -410,6 +469,22 @@ char *flowd_resume(flowd_runtime *rt,
                    char         **suspension_token);
 
 /*
+ * Return the execution id of the trace written by the most recent
+ * flowd_run, flowd_run_named, flowd_resume or flowd_replay on this
+ * handle (heap-allocated, caller frees). The id is the last component
+ * of the trace directory, <trace_dir>/<flow>/<execution_id>.
+ *
+ * The id is set as soon as the call opens its trace, so a run that
+ * suspended, failed or was cancelled reports its record too. A resume
+ * reports the new resumed record, and a replay the new replay record.
+ * Returns NULL when the most recent call wrote no trace: none has been
+ * made yet, it was given no trace directory, or it failed before the
+ * trace was opened. Unlike flowd_last_error_json this is per-handle
+ * and does not clear on read.
+ */
+char *flowd_last_execution_id(flowd_runtime *rt);
+
+/*
  * Return the most recent error as a JSON object (heap-allocated,
  * caller frees). Returns NULL when no error is pending.
  *
@@ -418,8 +493,9 @@ char *flowd_resume(flowd_runtime *rt,
  * same), and there is no distinction between a load error and a
  * run/resume/replay error. Every entry point (flowd_load_ir,
  * flowd_run, flowd_run_named, flowd_replay, flowd_resume) overwrites
- * this one slot, so the value returned is whichever of those failed
- * most recently across the whole process. The call is read-and-clear:
+ * this one slot, and so does a registration refused with R153, so the
+ * value returned is whichever of those failed most recently across the
+ * whole process. The call is read-and-clear:
  * it hands the caller the stored pointer and resets the slot to NULL,
  * so a second call without an intervening failure returns NULL. This
  * shared global is why concurrent use across threads is unsafe (see

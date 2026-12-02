@@ -96,7 +96,8 @@ way it did. The model step:
 The manifest alongside it carries `ir_hash` / `input_hash` / `output_hash`,
 status, and a token/cost budget. Read the JSON directly, or `openTrace(dir)` for
 a `Trace` with `.input`, `.output`, `.status`, `.budget`, `.modelCalls`, and
-`.nodes`.
+`.nodes`. After a `run`, `resume` or `replay`, `rt.lastExecutionId` names the
+record that call wrote: `<traceDir>/<flow>/<executionId>`.
 
 ## Serve the `model()` tools with Claude — no adapter code
 
@@ -149,9 +150,14 @@ if (out instanceof Suspension) {
 }
 ```
 
+The token is an opaque id, not a path: store it and hand it back as it is. Any
+`Runtime` on the same IR and `traceDir` can resume it, once; a second resume
+throws `FlowdError` with code `R159`.
+
 Resume is a *separate* execution: it writes a new trace linked via `resumed_from`
-while the suspended trace stays `suspended`, untouched. v1 ships one suspending
-tool, the built-in `await_human_approval`.
+while the suspended trace stays `suspended`, untouched. Steps before the gate
+are restored from that trace, so a mutation is not repeated; steps after it run
+live. v1 ships one suspending tool, the built-in `await_human_approval`.
 
 Across processes — a webhook, a scheduler — resume from a fresh `Runtime` built on
 the same IR with `rt.resume(token, decision)` (`Suspension.resume` is the in-process
@@ -224,11 +230,14 @@ consumer rebuilds from source.
   under the IR's name (`flowd_register_tool` matches verbatim; a mismatch is
   `R152`). Keep the transform bijective so a `credit_check`/`creditCheck`
   collision can't silently break registration.
-- **No signature validation** (`R153` reserved, unchecked), so a stale generated
-  file whose *types* drifted from a newer IR isn't caught at runtime; the binding
-  does validate the loaded IR's `ir_version` against the supported 1.x range.
-  `implVersion` is threaded through registration but not yet persisted into
-  traces.
+- **Signatures are checked at registration.** `libflowd` compares the signature
+  a tool is registered with against the IR and answers `R153` on a mismatch.
+  The binding registers each tool with the loaded IR's own signature, so pass
+  `signatures: { credit_check: "(id: string) -> int" }` to pin what an
+  implementation was written against: a newer IR that changed the tool then
+  fails at startup. The binding also validates the loaded IR's `ir_version`
+  against the supported 1.x range. `implVersion` is threaded through
+  registration but not yet persisted into traces.
 - **One `Runtime` per handle, non-reentrant.** `run` / `resume` must not overlap
   (with or without `{ flow }`); `close()` frees it, and `Runtime` implements
   `Symbol.dispose` so `using rt = new Runtime(...)` works. The provider pool is

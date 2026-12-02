@@ -58,10 +58,14 @@ typedef struct {
     trace_reader_t *original;       /* the suspended trace */
     const char     *original_dir;
     const char     *suspended_node; /* node_id to inject at */
+    long            suspended_index; /* its position; see node_index */
     const char     *decision_json;  /* host's decision, raw JSON */
+    bool            ran_live;       /* a step after the gate was started */
 } exec_resume_t;
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
@@ -70,6 +74,7 @@ typedef struct {
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include "cjson/cJSON.h"
 
@@ -193,7 +198,7 @@ typedef struct {
 
 /* R-codes for runtime failures. Callers pick the right code so
  * try/else can discriminate recoverable from unrecoverable failures
- * (only R101, R102, R130, R161 fall through). Programming-bug-shape
+ * (only R101, R102, R130 fall through). Programming-bug-shape
  * errors with no dedicated code use R155 as the catch-all. */
 static void
 exec_err(DiagStream *diag, const char *code, const char *json_path,
@@ -1296,10 +1301,12 @@ eval_try_else(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
     /* try/else catches only the recoverable
      * per-invocation runtime codes — R101 (tool call failed),
      * R102 (timeout, reserved — not yet emitted; kept here for
-     * forward-compatibility), R130 (retried-then-failed), and R161
-     * (budget exceeded). Programming-bug-shape codes propagate through
-     * try unchanged: this includes R155 (the structural/decode
-     * catch-all), R110, R140, R141, R150–R157, etc.
+     * forward-compatibility), and R130 (retried-then-failed).
+     * Programming-bug-shape codes propagate through try unchanged:
+     * this includes R155 (the structural/decode catch-all), R110,
+     * R140, R141, R150–R157, etc. So does R161 (budget exceeded): a
+     * spent budget stops the run, and an else arm must not carry on
+     * past it.
      *
      * We snapshot the diag-record index before evaluating the try
      * arm, then walk only the new entries to find their R-codes. If
@@ -1319,8 +1326,7 @@ eval_try_else(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
         bool is_recoverable =
             strcmp(id, "R101") == 0 ||   /* tool call failed            */
             strcmp(id, "R102") == 0 ||   /* timeout (reserved; see note)*/
-            strcmp(id, "R130") == 0 ||   /* retried, then failed        */
-            strcmp(id, "R161") == 0;     /* budget exceeded             */
+            strcmp(id, "R130") == 0;     /* retried, then failed        */
         if (!is_recoverable) { all_recoverable = false; break; }
     }
     if (!all_recoverable) {
@@ -1426,6 +1432,75 @@ restore_inputs_match(trace_reader_t *orig, const char *node_id,
     return same;
 }
 
+/* Restore the recorded outcome of `node_id` from `orig` instead of
+ * running it. `what` is "replay" or "resume", for the diagnostics.
+ *
+ * Returns true with one of two results. *result_json holds the recorded
+ * output. Or *err_json holds the recorded failure: the call failed in
+ * the original run and a try/else caught it, so the failure is repeated
+ * and the tool is not called again. Either way the caller carries on as
+ * if the tool had just returned.
+ *
+ * Returns false when the node cannot be restored. The diagnostic is
+ * emitted and the node is ended; the caller frees its args and stops. */
+static bool
+restore_node(exec_ctx_t *ctx, trace_reader_t *orig, const char *orig_dir,
+             const char *node_id, const char *args_json, const char *what,
+             bool check_inputs, char **result_json, char **err_json)
+{
+    char msg[64];
+    char *recorded = trace_reader_invocation_output(orig, node_id, 0u);
+    if (recorded != NULL) {
+        if (check_inputs && !restore_inputs_match(orig, node_id, args_json)) {
+            free(recorded);
+            snprintf(msg, sizeof msg, "R157 %s input divergence", what);
+            trace_writer_end_node(ctx->trace, node_id, msg);
+            exec_err(ctx->diag, "R157", "call",
+                     "%s: re-derived input for node '%s' differs from the "
+                     "recorded input; the recorded output cannot be reused "
+                     "for changed inputs", what, node_id);
+            return false;
+        }
+        *result_json = recorded;
+    } else {
+        *err_json = trace_reader_node_error(orig, node_id);
+        if (*err_json == NULL) {
+            snprintf(msg, sizeof msg, "R155 %s value unavailable", what);
+            trace_writer_end_node(ctx->trace, node_id, msg);
+            exec_err(ctx->diag, "R155", "call",
+                     "%s: no recorded output for node '%s'", what, node_id);
+            return false;
+        }
+    }
+    trace_writer_set_replay_of(ctx->trace, node_id, orig_dir, node_id,
+                               "restored_from_trace");
+    return true;
+}
+
+static bool token_part_ok(const char *s, size_t n);
+
+/* Node ids are "n<k>", handed out in execution order. Returns k, or
+ * -1 for anything else. */
+static long
+node_index(const char *node_id)
+{
+    if (node_id == NULL || node_id[0] != 'n' || node_id[1] == '\0') return -1;
+    char *end = NULL;
+    long k = strtol(node_id + 1, &end, 10);
+    return (*end == '\0' && k >= 0) ? k : -1;
+}
+
+/* On resume, a node that began before the suspended one is history:
+ * the suspended trace already holds its outcome. Later nodes are new
+ * work and run live. */
+static bool
+resume_is_history(const exec_ctx_t *ctx, const char *node_id)
+{
+    if (ctx->resume == NULL || node_id == NULL) return false;
+    long k = node_index(node_id);
+    return k >= 0 && k < ctx->resume->suspended_index;
+}
+
 static exec_result_t
 eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
 {
@@ -1481,8 +1556,18 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
     /* await_human_approval — the only suspending tool v1
      * ships built-in. On normal execution, this triggers EXEC_SUSPENDED;
      * on resume, the host has provided a decision_json that we inject
-     * as this node's output (instead of suspending again). */
-    if (strcmp(name, "await_human_approval") == 0) {
+     * as this node's output (instead of suspending again).
+     *
+     * A gate the record has already passed does not suspend again. A
+     * replay restores its recorded decision like any other node, and so
+     * does a resume for a gate that came before the one being resumed
+     * (a flow with several gates). Both fall through to the restore
+     * code below. */
+    bool is_gate = strcmp(name, "await_human_approval") == 0;
+    bool gate_in_record = is_gate && node_id != NULL
+        && (resume_is_history(ctx, node_id)
+            || (ctx->replay != NULL && ctx->resume == NULL));
+    if (is_gate && !gate_in_record) {
         if (ctx->resume && ctx->resume->suspended_node != NULL
             && node_id != NULL
             && strcmp(node_id, ctx->resume->suspended_node) == 0) {
@@ -1544,7 +1629,7 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
         }
         static const char hex[] = "0123456789abcdef";
         const char *pin = getenv("FLOWD_SUSPENSION_TOKEN");
-        if (pin && strlen(pin) >= 12u) {
+        if (pin && strlen(pin) >= 12u && token_part_ok(pin, 12u)) {
             memcpy(ctx->suspension_out->token, pin, 12);
         } else {
             unsigned char b[6];
@@ -1578,32 +1663,27 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
     char *result_json = NULL;
     char *err_json    = NULL;
 
-    /* Resume: nodes the suspended trace already recorded are fixed
-     * history — restore them instead of re-invoking. This is essential
-     * for mutations (no repeated side effects) and keeps deterministic/
-     * model outputs byte-identical so node ids stay aligned with the
-     * original. The suspended node itself was handled above; nodes the
-     * original never recorded (post-suspension) fall through and run
-     * live. trace_reader_invocation_output returns NULL for those. */
-    char *resume_restored = NULL;
-    if (ctx->resume && node_id != NULL &&
-        (resume_restored = trace_reader_invocation_output(
-             ctx->resume->original, node_id, 0u)) != NULL) {
-        if (!restore_inputs_match(ctx->resume->original, node_id, args_json)) {
-            free(resume_restored);
+    /* Resume: nodes that ran before the suspended one are fixed history.
+     * Restore them instead of re-invoking. This is essential for
+     * mutations (no repeated side effects) and keeps deterministic and
+     * model outputs identical so node ids stay aligned with the
+     * original. The suspended node itself was handled above. Nodes after
+     * it are new work: they skip this branch and run live below. */
+    if (ctx->resume != NULL && !resume_is_history(ctx, node_id)) {
+        /* A retry of this resume would run this step again. */
+        ctx->resume->ran_live = true;
+    }
+    if (resume_is_history(ctx, node_id)) {
+        /* As in same-model replay, a model call's recorded input is not
+         * compared: a redactor may have rewritten the recorded request. */
+        if (!restore_node(ctx, ctx->resume->original,
+                          ctx->resume->original_dir, node_id, args_json,
+                          "resume", t->level != EFFECT_MODEL,
+                          &result_json, &err_json)) {
             free(args_json);
-            trace_writer_end_node(ctx->trace, node_id,
-                                  "R157 resume input divergence");
-            exec_err(ctx->diag, "R157", "call",
-                     "resume: re-derived input for node '%s' differs from "
-                     "the recorded input; the suspended trace cannot be "
-                     "continued against changed inputs", node_id);
             return mk_err();
         }
-        result_json = resume_restored;
-        trace_writer_set_replay_of(ctx->trace, node_id,
-            ctx->resume->original_dir, node_id, "restored_from_trace");
-    } else if (t->level == EFFECT_MODEL) {
+    } else if (t->level == EFFECT_MODEL && !is_gate) {
         /* Replay mode: restore the recorded output (same-model) or
          * re-invoke against a swapped model_id (model-versioned). */
         if (ctx->replay && node_id != NULL) {
@@ -1611,30 +1691,18 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
                                        ? ctx->replay->new_model_id
                                        : NULL;
             if (replay_model == NULL) {
-                /* Same-model: restore from the original trace. */
-                char *recorded = trace_reader_invocation_output(
-                    ctx->replay->original, node_id, 0u);
-                if (recorded != NULL) {
-                    result_json = recorded;
-                    if (node_id) {
-                        trace_writer_set_model(ctx->trace, node_id,
-                                               "replay",
-                                               t->model_id, NULL);
-                        trace_writer_set_replay_of(ctx->trace, node_id,
-                            ctx->replay->original_dir, node_id,
-                            "restored_from_trace");
-                    }
-                } else {
+                /* Same-model: restore from the original trace. The
+                 * recorded input is not compared here: a redactor may
+                 * have rewritten the model's recorded request. */
+                if (!restore_node(ctx, ctx->replay->original,
+                                  ctx->replay->original_dir, node_id,
+                                  args_json, "replay", false,
+                                  &result_json, &err_json)) {
                     free(args_json);
-                    if (node_id) {
-                        trace_writer_end_node(ctx->trace, node_id,
-                                              "R155 replay value unavailable");
-                    }
-                    exec_err(ctx->diag, "R155", "call",
-                             "replay: no recorded output for node '%s'",
-                             node_id);
                     return mk_err();
                 }
+                trace_writer_set_model(ctx->trace, node_id, "replay",
+                                       t->model_id, NULL);
             } else {
                 /* Model-versioned: invoke replay_model against the
                  * recorded inputs of the original node. We honor the
@@ -1737,6 +1805,24 @@ eval_call(exec_ctx_t *ctx, const cJSON *expr, env_t *env)
                                          impl->user_ctx);
         }
 model_result_check:;
+        /* The call is accounted, whether it returned or failed. If it
+         * pushed a total past its limit, the run stops here: R161
+         * replaces the result, or a failure try/else would catch, and
+         * the node keeps the usage it recorded so the manifest counts
+         * what was spent. A cancellation (R160) keeps its own code. */
+        bool catchable_failure = result_json == NULL && err_json != NULL
+            && strncmp(err_json, "R160", 4) != 0
+            && strncmp(err_json, "R161", 4) != 0;
+        if ((result_json != NULL || catchable_failure)
+            && ctx->rt->has_budget) {
+            char *over = gateway_budget_overrun(&ctx->rt->budget);
+            if (over != NULL) {
+                free(result_json);
+                result_json = NULL;
+                free(err_json);
+                err_json = over;
+            }
+        }
     } else if (ctx->replay && node_id != NULL) {
         /* Replay restores non-model nodes from the recorded trace:
          * Level 0 (pure) and Level 1 (deterministic) are restored for
@@ -1744,30 +1830,12 @@ model_result_check:;
          * must never repeat external side effects). Only Level 2 (model)
          * re-invokes, and only on a model-versioned replay (handled
          * above). No host impl is required for these during replay. */
-        char *recorded = trace_reader_invocation_output(
-            ctx->replay->original, node_id, 0u);
-        if (recorded == NULL) {
+        if (!restore_node(ctx, ctx->replay->original,
+                          ctx->replay->original_dir, node_id, args_json,
+                          "replay", true, &result_json, &err_json)) {
             free(args_json);
-            trace_writer_end_node(ctx->trace, node_id,
-                                  "R155 replay value unavailable");
-            exec_err(ctx->diag, "R155", "call",
-                     "replay: no recorded output for node '%s'", node_id);
             return mk_err();
         }
-        if (!restore_inputs_match(ctx->replay->original, node_id, args_json)) {
-            free(recorded);
-            free(args_json);
-            trace_writer_end_node(ctx->trace, node_id,
-                                  "R157 replay input divergence");
-            exec_err(ctx->diag, "R157", "call",
-                     "replay: re-derived input for node '%s' differs from "
-                     "the recorded input; the trace cannot be replayed "
-                     "against changed inputs", node_id);
-            return mk_err();
-        }
-        result_json = recorded;
-        trace_writer_set_replay_of(ctx->trace, node_id,
-            ctx->replay->original_dir, node_id, "restored_from_trace");
     } else {
         const tool_impl_t *impl = find_impl(ctx->rt, name, false);
         if (impl == NULL) {
@@ -1811,13 +1879,12 @@ model_result_check:;
          * node's error_msg and callers can distinguish failure shapes:
          *
          *   - "R161 ..."  budget overrun — a spent budget, not a tool
-         *                 that genuinely errored.
+         *                 that genuinely errored. try/else does not
+         *                 catch it, so the run stops.
          *   - "R130 ..."  model retried, then failed after N attempts.
          *
-         * All three of R161, R130, R101 are in try/else's recoverable
-         * set, so try/else catches this regardless of which path
-         * produced it. A bare tool failure with no recognized prefix
-         * falls through to R101. */
+         * R130 and R101 are in try/else's recoverable set. A bare tool
+         * failure with no recognized prefix falls through to R101. */
         if (err_json && strncmp(err_json, "R161", 4) == 0) {
             exec_err(ctx->diag, "R161", "call", "%s", err_json);
             free(err_json);
@@ -2883,10 +2950,9 @@ build_input_value(Arena *arena, const type_registry_t *types,
                                  flow->n_params);
 }
 
-/* Shared body for normal run, replay, and resume. A plain replay
- * passes only `replay`; a resume passes BOTH — it layers decision
- * injection (`resume`) on top of replay's restore-from-trace logic
- * (see flowd_resume_impl), so the two are not mutually exclusive. */
+/* Shared body for normal run, replay, and resume. A replay passes
+ * only `replay` and a resume only `resume`; a normal run passes
+ * neither. */
 static exec_status_t
 run_or_replay(flowd_runtime *rt, size_t flow_idx,
               const char *input_json, const char *trace_dir,
@@ -2935,6 +3001,27 @@ flowd_replay_impl(flowd_runtime *rt, size_t flow_idx,
         return EXEC_ERROR;
     }
 
+    /* A suspended record stops at its gate. It has no decision and no
+     * output, so there is nothing to replay yet. Say so here; otherwise
+     * the replay would stop at the gate with a vague error. */
+    {
+        const cJSON *manifest = trace_reader_manifest(original);
+        const cJSON *st = manifest
+            ? cJSON_GetObjectItemCaseSensitive(manifest, "status")
+            : NULL;
+        if (cJSON_IsString(st) &&
+            strcmp(cJSON_GetStringValue(st), "suspended") == 0) {
+            diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R158",
+                      "replay: the recorded run is suspended and has no "
+                      "output to replay; resume it, then replay the "
+                      "resumed record");
+            free(input_json);
+            trace_reader_close(original);
+            if (out_json) *out_json = NULL;
+            return EXEC_ERROR;
+        }
+    }
+
     /* Reject replaying a different flow than the one recorded: the
      * recorded manifest's `flow` must match the flow being replayed,
      * else node-by-node restoration is meaningless. */
@@ -2970,167 +3057,277 @@ flowd_replay_impl(flowd_runtime *rt, size_t flow_idx,
     return st;
 }
 
+/* ---- Suspension tokens --------------------------------------------
+ *
+ * A token is "<flow>/<execution_id>/<suspension_id>". It names a
+ * suspension; it is not a path. The runtime checks its shape, then
+ * builds the path itself under the trace root it was told to use, so
+ * nothing the caller supplies is ever opened. Each part is limited to
+ * [0-9A-Za-z_], which leaves no room for "." or a further "/".
+ * ------------------------------------------------------------------ */
+
+#define TOKEN_PART_MAX 128u
+
+static bool
+token_part_ok(const char *s, size_t n)
+{
+    if (n == 0 || n > TOKEN_PART_MAX) return false;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+              (c >= 'A' && c <= 'Z') || c == '_')) return false;
+    }
+    return true;
+}
+
+/* Split a token into its three parts. On success the parts are
+ * heap-allocated (caller frees). Returns false for anything that is
+ * not exactly three well-formed parts. */
+static bool
+token_parse(const char *token, char **flow, char **exec_id, char **susp_id)
+{
+    *flow = *exec_id = *susp_id = NULL;
+    const char *s1 = strchr(token, '/');
+    const char *s2 = s1 ? strchr(s1 + 1, '/') : NULL;
+    if (s1 == NULL || s2 == NULL || strchr(s2 + 1, '/') != NULL) return false;
+    size_t nf = (size_t)(s1 - token);
+    size_t ne = (size_t)(s2 - s1 - 1);
+    size_t ns = strlen(s2 + 1);
+    if (!token_part_ok(token, nf) || !token_part_ok(s1 + 1, ne) ||
+        !token_part_ok(s2 + 1, ns)) return false;
+    if (strncmp(s1 + 1, "exec_", 5) != 0) return false;
+    *flow    = malloc(nf + 1u);
+    *exec_id = malloc(ne + 1u);
+    *susp_id = malloc(ns + 1u);
+    if (!*flow || !*exec_id || !*susp_id) {
+        free(*flow); free(*exec_id); free(*susp_id);
+        *flow = *exec_id = *susp_id = NULL;
+        return false;
+    }
+    memcpy(*flow, token, nf);       (*flow)[nf] = '\0';
+    memcpy(*exec_id, s1 + 1, ne);   (*exec_id)[ne] = '\0';
+    memcpy(*susp_id, s2 + 1, ns);   (*susp_id)[ns] = '\0';
+    return true;
+}
+
+/* Build the token for a suspension the run just wrote. */
+static char *
+token_make(const char *flow, const char *exec_id, const char *susp_id)
+{
+    size_t n = strlen(flow) + 1u + strlen(exec_id) + 1u + strlen(susp_id) + 1u;
+    char *t = malloc(n);
+    if (t) snprintf(t, n, "%s/%s/%s", flow, exec_id, susp_id);
+    return t;
+}
+
+/* Read a whole file into a NUL-terminated heap buffer, or NULL. */
+static char *
+slurp_file(const char *path)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    /* Guard fseek/ftell: on an unseekable file ftell returns -1, and
+     * (size_t)(-1)+1 == 0 would malloc(0) then read past it. */
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
+    long sz = ftell(fp);
+    rewind(fp);
+    if (sz < 0) { fclose(fp); return NULL; }
+    char *buf = malloc((size_t)sz + 1u);
+    if (!buf) { fclose(fp); return NULL; }
+    if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
+        fclose(fp); free(buf); return NULL;
+    }
+    buf[sz] = '\0';
+    fclose(fp);
+    return buf;
+}
+
+static char *
+path_join3(const char *a, const char *b, const char *c)
+{
+    size_t n = strlen(a) + strlen(b) + strlen(c) + 1u;
+    char *p = malloc(n);
+    if (p) snprintf(p, n, "%s%s%s", a, b, c);
+    return p;
+}
+
 exec_status_t
 flowd_resume_impl(flowd_runtime *rt,
                   const char    *suspension_token,
                   const char    *decision_json,
-                  const char    *new_trace_dir,
+                  const char    *trace_root,
                   char         **out_json,
                   char         **out_suspension_token,
                   DiagStream    *diag)
 {
     if (out_json) *out_json = NULL;
     if (out_suspension_token) *out_suspension_token = NULL;
-    if (!rt || !suspension_token || !decision_json || !new_trace_dir) {
+    if (!rt || !suspension_token || !decision_json || !trace_root) {
         diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
                   "flowd_resume_impl: null argument");
         return EXEC_ERROR;
     }
-    /* The token is the path to suspensions/<id>.json. Read and
-     * parse it. The parent's parent is the original trace dir. */
-    FILE *fp = fopen(suspension_token, "rb");
-    if (!fp) {
+
+    exec_status_t   st          = EXEC_ERROR;
+    char           *tok_flow    = NULL;
+    char           *tok_exec    = NULL;
+    char           *tok_id      = NULL;
+    char           *original_dir = NULL;
+    char           *susp_path   = NULL;
+    char           *claim_path  = NULL;
+    char           *buf         = NULL;
+    cJSON          *susp        = NULL;
+    trace_reader_t *original    = NULL;
+    char           *node_dup    = NULL;
+    char           *input_owned = NULL;
+    bool            claimed     = false;
+
+    /* 1. The token must have the runtime's own shape. A path, or
+     *    anything else a caller made up, stops here. */
+    if (!token_parse(suspension_token, &tok_flow, &tok_exec, &tok_id)) {
         diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                  "flowd_resume_impl: cannot open suspension file '%s'",
-                  suspension_token);
-        return EXEC_ERROR;
-    }
-    /* Guard fseek/ftell like the other file-slurp sites (ir_load.c,
-     * trace.c, util.c): an unseekable token (pipe/FIFO) makes ftell
-     * return -1, and (size_t)(-1)+1 == 0 would malloc(0) then fread
-     * SIZE_MAX bytes into it (and write buf[-1]). */
-    if (fseek(fp, 0, SEEK_END) != 0) {
-        fclose(fp);
-        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                  "flowd_resume_impl: cannot seek suspension file");
-        return EXEC_ERROR;
-    }
-    long sz = ftell(fp);
-    rewind(fp);
-    if (sz < 0) {
-        fclose(fp);
-        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                  "flowd_resume_impl: cannot size suspension file");
-        return EXEC_ERROR;
-    }
-    char *buf = malloc((size_t)sz + 1u);
-    if (!buf) { fclose(fp); return EXEC_ERROR; }
-    if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
-        fclose(fp); free(buf); return EXEC_ERROR;
-    }
-    buf[sz] = '\0';
-    fclose(fp);
-    cJSON *susp = cJSON_Parse(buf);
-    free(buf);
-    if (!susp) {
-        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                  "flowd_resume_impl: suspension file is not valid JSON");
-        return EXEC_ERROR;
-    }
-    const char *flow_name = NULL;
-    const char *input_js  = NULL;
-    const char *susp_node = NULL;
-    {
-        cJSON *fn = cJSON_GetObjectItemCaseSensitive(susp, "flow");
-        cJSON *in = cJSON_GetObjectItemCaseSensitive(susp, "input_json");
-        cJSON *nd = cJSON_GetObjectItemCaseSensitive(susp, "node_id");
-        if (!cJSON_IsString(fn) || !cJSON_IsString(in)
-                                || !cJSON_IsString(nd)) {
-            cJSON_Delete(susp);
-            diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                      "flowd_resume_impl: suspension missing flow/input/node");
-            return EXEC_ERROR;
-        }
-        flow_name = cJSON_GetStringValue(fn);
-        input_js  = cJSON_GetStringValue(in);
-        susp_node = cJSON_GetStringValue(nd);
+                  "resume: token is not a suspension token from this "
+                  "runtime");
+        goto done;
     }
 
-    /* Find the flow by name. */
+    /* 2. It must name a flow of the loaded IR and a suspension record
+     *    under the trace root. Both failures read the same to the
+     *    caller, so a token cannot be used to probe what exists. */
     size_t idx = (size_t)-1;
     size_t nf = flowd_flow_count(rt);
     for (size_t i = 0; i < nf; i++) {
         const flow_t *f = flowd_flow_at(rt, i);
-        if (f && strcmp(f->name, flow_name) == 0) { idx = i; break; }
+        if (f && strcmp(f->name, tok_flow) == 0) { idx = i; break; }
     }
-    if (idx == (size_t)-1) {
-        cJSON_Delete(susp);
-        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                  "flowd_resume_impl: flow '%s' not in loaded IR",
-                  flow_name);
-        return EXEC_ERROR;
+    original_dir = trace_execution_dir(trace_root, tok_flow, tok_exec);
+    if (original_dir) {
+        susp_path  = path_join3(original_dir, "/suspensions/", tok_id);
+        claim_path = path_join3(original_dir, "/suspensions/", tok_id);
     }
-
-    /* Derive original_dir from the token path: parent of parent. */
-    char *path_copy = strdup(suspension_token);
-    if (!path_copy) {
-        cJSON_Delete(susp);
-        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                  "flowd_resume_impl: out of memory");
-        return EXEC_ERROR;
+    if (susp_path && claim_path) {
+        char *j = path_join3(susp_path, ".json", "");
+        char *c = path_join3(claim_path, ".resumed", "");
+        free(susp_path);  susp_path  = j;
+        free(claim_path); claim_path = c;
     }
-    char *p = strrchr(path_copy, '/');
-    if (p) *p = '\0';
-    p = strrchr(path_copy, '/');
-    if (p) *p = '\0';
-    const char *original_dir = path_copy;
-
-    /* Open the original trace as a reader so we can restore prior
-     * nodes via the replay path. */
-    trace_reader_t *original = trace_reader_open(original_dir,
-                                                 "flowd-resume", diag);
-    if (!original) {
-        cJSON_Delete(susp);
-        free(path_copy);
-        return EXEC_ERROR;
-    }
-
-    /* The resume reuses the replay's restore-from-trace logic; we
-     * also set the resume context so the suspended node injects
-     * the decision instead of suspending again. */
-    exec_replay_t replay_ctx = {
-        .original     = original,
-        .original_dir = original_dir,
-        .new_model_id = NULL,
-    };
-    /* The resume must also know the suspended node for the inject. */
-    char *node_dup = strdup(susp_node);
-    if (!node_dup) {
-        cJSON_Delete(susp);
-        trace_reader_close(original);
-        free(path_copy);
+    if (!original_dir || !susp_path || !claim_path) {
         diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
                   "flowd_resume_impl: out of memory");
-        return EXEC_ERROR;
+        goto done;
     }
+    buf = (idx != (size_t)-1) ? slurp_file(susp_path) : NULL;
+    if (buf == NULL) {
+        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
+                  "resume: no suspended run for this token");
+        goto done;
+    }
+
+    /* 3. The record must be the one the token names. */
+    susp = cJSON_Parse(buf);
+    const char *input_js  = NULL;
+    const char *susp_node = NULL;
+    {
+        cJSON *fn = susp ? cJSON_GetObjectItemCaseSensitive(susp, "flow") : NULL;
+        cJSON *tk = susp ? cJSON_GetObjectItemCaseSensitive(susp, "token") : NULL;
+        cJSON *in = susp ? cJSON_GetObjectItemCaseSensitive(susp, "input_json") : NULL;
+        cJSON *nd = susp ? cJSON_GetObjectItemCaseSensitive(susp, "node_id") : NULL;
+        if (!cJSON_IsString(fn) || !cJSON_IsString(tk) ||
+            !cJSON_IsString(in) || !cJSON_IsString(nd) ||
+            strcmp(cJSON_GetStringValue(fn), tok_flow) != 0 ||
+            strcmp(cJSON_GetStringValue(tk), tok_id) != 0) {
+            diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
+                      "resume: the suspension record for this token is "
+                      "damaged or belongs to another run");
+            goto done;
+        }
+        input_js  = cJSON_GetStringValue(in);
+        susp_node = cJSON_GetStringValue(nd);
+    }
+    long susp_index = node_index(susp_node);
+    if (susp_index < 0) {
+        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
+                  "resume: the suspension record names a bad node id");
+        goto done;
+    }
+
+    /* Open the original trace as a reader so prior nodes can be
+     * restored from it. */
+    original = trace_reader_open(original_dir, "flowd-resume", diag);
+    if (!original) goto done;
+
+    node_dup    = strdup(susp_node);
+    input_owned = strdup(input_js);
+    if (!node_dup || !input_owned) {
+        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
+                  "flowd_resume_impl: out of memory");
+        goto done;
+    }
+
+    /* 4. A token resumes once. Claim it by creating the marker file
+     *    with O_EXCL: of two resumes racing on one token, exactly one
+     *    creates it. The claim is dropped again below only if this
+     *    resume failed before any step after the gate started, so a
+     *    corrected decision can be sent with the same token. */
+    {
+        int fd = open(claim_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0) {
+            if (errno == EEXIST) {
+                diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R159",
+                          "resume: this token has already been used; a "
+                          "suspension is resumed once");
+            } else {
+                diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
+                          "resume: cannot mark this token as used");
+            }
+            goto done;
+        }
+        close(fd);
+        claimed = true;
+    }
+
+    /* The resume context tells eval_call which nodes are history
+     * (restored from the original), where to inject the decision, and
+     * that everything after it runs live. No replay context is set: a
+     * replay would try to restore the nodes after the gate too, and the
+     * suspended trace never recorded them. */
     exec_resume_t resume_ctx = {
         .original        = original,
         .original_dir    = original_dir,
         .suspended_node  = node_dup,
+        .suspended_index = susp_index,
         .decision_json   = decision_json,
     };
+    st = run_or_replay(rt, idx, input_owned, trace_root,
+                       NULL, &resume_ctx,
+                       out_json, out_suspension_token, diag);
 
-    /* Make a heap copy of input_js before we delete the cJSON. */
-    char *input_owned = strdup(input_js);
-    if (!input_owned) {
-        cJSON_Delete(susp);
-        free(node_dup);
-        trace_reader_close(original);
-        free(path_copy);
-        diag_emit(diag, SRCLOC_NONE, DIAG_ERROR, "R155",
-                  "flowd_resume_impl: out of memory");
-        return EXEC_ERROR;
+    if (st == EXEC_OK || st == EXEC_SUSPENDED || resume_ctx.ran_live) {
+        /* The token is spent. Once a step after the gate has started, a
+         * retry would run it again and repeat its effects. Note which
+         * record continued the run. */
+        FILE *fp = fopen(claim_path, "wb");
+        if (fp) {
+            fprintf(fp, "{\"resumed_as\": \"%s\"}\n",
+                    rt->last_execution_id ? rt->last_execution_id : "");
+            fclose(fp);
+        }
+    } else {
+        unlink(claim_path);
     }
-    cJSON_Delete(susp);
+    claimed = false;
 
-    exec_status_t st = run_or_replay(rt, idx, input_owned,
-                                     new_trace_dir,
-                                     &replay_ctx, &resume_ctx,
-                                     out_json, out_suspension_token, diag);
+done:
+    if (claimed) unlink(claim_path);
     free(input_owned);
     free(node_dup);
-    trace_reader_close(original);
-    free(path_copy);
+    if (original) trace_reader_close(original);
+    if (susp) cJSON_Delete(susp);
+    free(buf);
+    free(claim_path);
+    free(susp_path);
+    free(original_dir);
+    free(tok_flow); free(tok_exec); free(tok_id);
     return st;
 }
 
@@ -3156,6 +3353,10 @@ run_or_replay(flowd_runtime *rt, size_t flow_idx,
         return EXEC_ERROR;
     }
     const flow_t *flow = flowd_flow_at(rt, flow_idx);
+
+    /* The id is set again below once this call opens its trace. */
+    free(rt->last_execution_id);
+    rt->last_execution_id = NULL;
 
     Arena *run_arena = arena_create(0);
     if (run_arena == NULL) {
@@ -3231,6 +3432,10 @@ run_or_replay(flowd_runtime *rt, size_t flow_idx,
                                0, diag, resume ? "resumed" : NULL);
         free(ir_canonical);
         if (tw) {
+            /* Tell the host which record this call writes. Set here,
+             * not at seal, so failed and suspended runs report it too. */
+            const char *eid = trace_writer_execution_id(tw);
+            rt->last_execution_id = eid ? strdup(eid) : NULL;
             /* Auto-wire the host-installed redactor.
              * Hosts that want per-run control over redaction skip
              * flowd_set_redactor and call trace_writer_set_redactor
@@ -3256,6 +3461,19 @@ run_or_replay(flowd_runtime *rt, size_t flow_idx,
                 trace_writer_set_resumed_from(tw, resume->original_dir);
             }
         }
+    }
+
+    /* Replay and resume restore nodes by the ids the trace writer hands
+     * out. Without a writer no node has an id, nothing would be
+     * restored, and every tool, mutations included, would run again.
+     * Stop instead. */
+    if ((replay || resume) && tw == NULL) {
+        exec_err(diag, "R155", NULL,
+                 "%s needs a trace directory it can write to",
+                 resume ? "resume" : "replay");
+        cJSON_Delete(input);
+        arena_destroy(run_arena);
+        return EXEC_ERROR;
     }
 
     exec_suspension_t susp = {0};
@@ -3317,13 +3535,15 @@ run_or_replay(flowd_runtime *rt, size_t flow_idx,
                 fputs("\n}\n", fp);
                 fclose(fp);
             }
+            /* The caller gets a token that names the suspension, not
+             * the path of this file (see token_parse). */
+            if (out_suspension_token) {
+                *out_suspension_token = token_make(
+                    flow->name, trace_writer_execution_id(tw), susp.token);
+            }
+            free(susp_path);
             trace_writer_seal(tw, TRACE_STATUS_SUSPENDED);
             trace_writer_close(tw);
-            if (out_suspension_token) {
-                *out_suspension_token = susp_path;
-            } else {
-                free(susp_path);
-            }
         }
         free(susp.token);
         cJSON_Delete(input);

@@ -32,6 +32,28 @@ test("run() with a scalar input computes each tier", () => {
   rt.close();
 });
 
+test("lastExecutionId names the record each call wrote", () => {
+  const td = tmp();
+  const rt = new Runtime(ir("triage"), { traceDir: td, tools: triageImpl() });
+  assert.equal(rt.lastExecutionId, null); // nothing has run yet
+  // A directory another writer left behind must not be mistaken for ours.
+  fs.mkdirSync(path.join(td, "triage", "exec_2099_01_01_ffffff"), { recursive: true });
+  rt.run(50);
+  const first = rt.lastExecutionId;
+  rt.run(750);
+  const second = rt.lastExecutionId;
+  assert.notEqual(first, second);
+  for (const id of [first, second]) {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(td, "triage", id, "manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.execution_id, id);
+  }
+  assert.throws(() => rt.run("seven"), FlowdError); // rejected before a trace opens
+  assert.equal(rt.lastExecutionId, null);
+  rt.close();
+});
+
 test("model callback receives named args; output is parsed", () => {
   const seen = [];
   const rt = new Runtime(ir("triage"), { traceDir: tmp(), tools: triageImpl(seen) });
@@ -117,4 +139,23 @@ test("Symbol.dispose closes the runtime", () => {
     rt[Symbol.dispose]();
   }
   assert.throws(() => handle.run(750), /closed/);
+});
+
+test("a signature that disagrees with the IR fails at registration (R153)", () => {
+  const { FlowdRegistrationError } = require("../dist/index.js");
+  const impl = { credit_check: () => 750, record_decision: () => true };
+  // tool credit_check(id: string) -> int
+  for (const sig of ["(id: int) -> int", "(string, int) -> int", "(id: string) -> bool", "(customer: string) -> int"]) {
+    assert.throws(
+      () => new Runtime(ir("onboard"), { traceDir: tmp(), tools: impl, signatures: { credit_check: sig } }),
+      (e) => e instanceof FlowdRegistrationError && e.code === "153" &&
+        e.message.includes(sig) && e.message.includes("(id: string) -> int"),
+    );
+  }
+  // What the IR declares, with or without names, registers and runs.
+  for (const sig of ["(id: string) -> int", "(string) -> int"]) {
+    const rt = new Runtime(ir("onboard"), { traceDir: tmp(), tools: impl, signatures: { credit_check: sig } });
+    assert.deepEqual(rt.run({ id: "ok", amount: 1 }), { approved: true, score: 750 });
+    rt.close();
+  }
 });

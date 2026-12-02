@@ -117,8 +117,18 @@ int trace_writer_set_redactor(trace_writer_t   *w,
                               flowd_redactor_fn redactor,
                               void             *user_ctx);
 
+/* The directory of one execution under a trace root,
+ * "<trace_root>/<flow>/<execution_id>", with the flow name made
+ * path-safe the same way trace_writer_open does. Heap-allocated; the
+ * caller frees. Does not check that the directory exists. */
+char *trace_execution_dir(const char *trace_root, const char *flow_name,
+                          const char *execution_id);
+
 /* The full trace directory path (e.g. "traces/onboard/exec_..."). */
 const char *trace_writer_dir(const trace_writer_t *w);
+
+/* The execution id (the last component of trace_writer_dir). */
+const char *trace_writer_execution_id(const trace_writer_t *w);
 
 /* Node id of the most recently created node (e.g. the output node right
  * after trace_writer_set_output), or NULL if none. */
@@ -264,6 +274,12 @@ char *trace_reader_invocation_output(const trace_reader_t *r,
 char *trace_reader_invocation_inputs(const trace_reader_t *r,
                                      const char *node_id,
                                      size_t invocation_idx);
+
+/* The error a node recorded (`errors.message`), as a heap-allocated
+ * string the caller frees. NULL if the node succeeded or has no
+ * record. Resume uses it to repeat a failure a try/else caught before
+ * the suspension, without calling the tool again. */
+char *trace_reader_node_error(const trace_reader_t *r, const char *node_id);
 
 /* Iterate node IDs in execution order (the manifest's node_count
  * gives the bound; ids are n0, n1, n2, ...). */

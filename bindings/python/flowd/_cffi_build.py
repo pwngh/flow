@@ -105,6 +105,9 @@ ffibuilder.cdef(
                              const char *signature, flowd_model_fn impl,
                              const char *impl_version, void *user_ctx);
     int flowd_set_redactor(flowd_runtime *, flowd_redactor_fn, void *user_ctx);
+    int flowd_set_trace_dir(flowd_runtime *, const char *trace_dir);
+    int flowd_set_budget(flowd_runtime *, uint64_t tokens_limit,
+                         double cost_cents_limit, uint64_t elapsed_ms_limit);
 
     char *flowd_run(flowd_runtime *, const char *input_json,
                     const char *trace_dir, char **suspension_token);
@@ -116,6 +119,7 @@ ffibuilder.cdef(
     char *flowd_replay(flowd_runtime *, const char *flow_name,
                        const char *original_trace_dir,
                        const char *new_trace_dir, const char *new_model_id);
+    char *flowd_last_execution_id(flowd_runtime *);
     char *flowd_last_error_json(flowd_runtime *);
     void flowd_destroy(flowd_runtime *);
 

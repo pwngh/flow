@@ -138,8 +138,9 @@ exec_status_t flowd_run_impl(flowd_runtime *rt,
                              const char    *trace_dir,
                              char         **out_json,
                              /* On EXEC_SUSPENDED, *out_suspension_token
-                              * is set to a heap-allocated token (the
-                              * path to suspensions/<id>.json) that the
+                              * is set to a heap-allocated token
+                              * ("<flow>/<execution_id>/<id>", naming
+                              * suspensions/<id>.json) that the
                               * caller can pass to flowd_resume — but ONLY
                               * when a trace directory was supplied. With
                               * no trace_dir (NULL/empty) there is nowhere
@@ -163,6 +164,10 @@ exec_status_t flowd_run_impl(flowd_runtime *rt,
  *     replay, `new_model_id == NULL`), or
  *   - re-invokes against `new_model_id` with the deterministic
  *     re-computed input (model-versioned replay).
+ *
+ * A record whose status is "suspended" is refused with R158: it has
+ * no decision and no output. In any other record a suspension node is
+ * restored with its recorded decision.
  *
  * Non-model nodes are NOT re-executed — they too are restored from
  * the recorded trace. Pure/deterministic nodes are restored for
@@ -188,16 +193,18 @@ exec_status_t flowd_replay_impl(flowd_runtime *rt,
 /* ====================================================================
  * Resume after suspension.
  *
- * Resumption is a separate execution. The runtime loads the
- * suspension record at `suspension_token` (the path to
- * suspensions/<id>.json the suspended run wrote), re-executes the
- * flow against the recorded input, restores prior nodes from the
- * original trace via replay, and at the suspended node injects
- * `decision_json` as the output instead of suspending again.
+ * Resumption is a separate execution. The runtime checks the shape
+ * of `suspension_token`, finds the suspension record it names under
+ * `trace_root` (suspensions/<id>.json in the suspended run's
+ * directory), claims the token so it is used once, re-executes the
+ * flow against the recorded input, restores the nodes that ran before
+ * the suspended one from the original trace, injects `decision_json`
+ * as the suspended node's output, and runs every later node live.
  *
- * The new trace lands at `new_trace_dir`. Every node carries a
- * `replay_of` cross-reference to its counterpart in the original,
- * and the manifest carries `resumed_from` pointing at the original.
+ * The new trace lands under `trace_root` too. The restored nodes and the
+ * suspended node carry a `replay_of` cross-reference to their
+ * counterpart in the original; nodes that ran live do not. The
+ * manifest carries `resumed_from` pointing at the original.
  * The original suspended trace is never touched — traces are
  * append-only, so resume always forks a new directory rather than
  * extending the suspended one.
@@ -212,7 +219,7 @@ exec_status_t flowd_replay_impl(flowd_runtime *rt,
 exec_status_t flowd_resume_impl(flowd_runtime *rt,
                                 const char    *suspension_token,
                                 const char    *decision_json,
-                                const char    *new_trace_dir,
+                                const char    *trace_root,
                                 char         **out_json,
                                 char         **out_suspension_token,
                                 DiagStream    *diag);

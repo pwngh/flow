@@ -1,0 +1,77 @@
+{
+  "ir_version": "1.0",
+  "compiled_at": "1970-01-01T00:00:00Z",
+  "source_file": "bindings/python/tests/fixtures/gate2.flow",
+  "types": [
+    {
+      "name": "Approval",
+      "kind": "record",
+      "fields": [
+        {"name": "approver", "type": "string"},
+        {"name": "ok", "type": "bool"}
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "await_human_approval",
+      "input": [
+        {"name": "prompt", "type": "string"}
+      ],
+      "output": "Approval",
+      "effect": {
+        "level": "mutation"
+      }
+    },
+    {
+      "name": "notify",
+      "input": [
+        {"name": "who", "type": "string"}
+      ],
+      "output": "bool",
+      "effect": {
+        "level": "mutation"
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "gate2",
+      "params": [
+        {"name": "it", "type": "string", "implicit": true}
+      ],
+      "output": "bool",
+      "bindings": [
+        {
+          "name": "a",
+          "expr": {
+            "kind": "call",
+            "tool": "await_human_approval",
+            "args": [
+              {
+                "field": "prompt",
+                "value": {
+                  "kind": "path",
+                  "segments": ["it"]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "return": {
+        "kind": "call",
+        "tool": "notify",
+        "args": [
+          {
+            "field": "who",
+            "value": {
+              "kind": "path",
+              "segments": ["a", "approver"]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
