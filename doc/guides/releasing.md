@@ -2,9 +2,11 @@
 
 A release is a tag. Pushing `v<version>` runs
 `.github/workflows/release.yml`. It builds and tests on Linux x86_64 and
-macOS arm64, then creates the GitHub release with the files attached.
+macOS arm64, creates the GitHub release with the files attached, and
+uploads the Python files to PyPI as `pwngh-flow`.
 
-Publishing to PyPI and npm is not automated. Those steps are at the end.
+The GitHub release is the release. PyPI is the one registry Flow publishes
+to. npm is not used; see [npm](#npm) at the end.
 
 ## 1. Set the version
 
@@ -22,9 +24,8 @@ releasing, without the `v`.
 For the last one, run `npm version 0.1.0 --no-git-tag-version` in
 `bindings/typescript`. It updates `package-lock.json` too.
 
-The workflow compares all five with the tag and fails on a mismatch.
-`FLOWD_VERSION` reads `0.1.0-phase1` today, so a `v0.1.0` tag fails until
-that line reads `0.1.0`.
+The workflow compares all five with the tag and fails on a mismatch. On a
+pull request it only warns.
 
 Two version strings are not checked. `mcp_server()` in
 `bindings/python/flowd/contrib/mcp.py` has a default `version` argument.
@@ -34,8 +35,9 @@ Two version strings are not checked. `mcp_server()` in
 
 In `CHANGELOG.md`, rename `## Unreleased` to `## 0.1.0 - 2026-12-01`: the
 version, then the date. The workflow uses that section as the release
-notes. If it finds no section for the version, GitHub writes the notes
-from the commits.
+notes and adds a list of the files and the systems each one is for. If it
+finds no section for the version, GitHub writes the notes from the
+commits.
 
 ## 3. Merge, then tag
 
@@ -44,8 +46,16 @@ pass on `main`. Then:
 
 ```sh
 git checkout main && git pull
-git tag v0.1.0
+git tag -a v0.1.0 -m v0.1.0
 git push origin v0.1.0
+```
+
+Watch the run with `gh run watch`. When it is done, give the release a
+title that says what the version is, in the form
+`v0.1.0 - <a short plain summary>`:
+
+```sh
+gh release edit v0.1.0 --title "v0.1.0 - <summary>"
 ```
 
 ## 4. What the workflow attaches
@@ -54,74 +64,81 @@ git push origin v0.1.0
 |------|----------|
 | `flow-0.1.0-linux-x86_64.tar.gz` | `bin/flowc`, `bin/flowd`, `lib/libflowd.a`, `include/flowd.h`, `share/man`, `LICENSE` |
 | `flow-0.1.0-macos-arm64.tar.gz` | the same, built on macOS |
-| `flowd-0.1.0-cp312-cp312-linux_x86_64.whl` | the Python binding for CPython 3.12 on Linux |
-| `flowd-0.1.0-cp312-cp312-macosx_*_arm64.whl` | the Python binding for CPython 3.12 on macOS |
+| `pwngh_flow-0.1.0-cp312-abi3-manylinux_*_x86_64.whl` | the Python binding for CPython 3.12 and newer on Linux, with libcurl and OpenSSL inside |
+| `pwngh_flow-0.1.0-cp312-abi3-macosx_*_arm64.whl` | the Python binding for CPython 3.12 and newer on macOS |
+| `pwngh_flow-0.1.0.tar.gz` | the Python source distribution, with the runtime's C sources |
 | `flowd-0.1.0.tgz` | `npm pack` of the TypeScript binding |
 | `SHA256SUMS` | a checksum for each file above |
+
+The two wheels and the source distribution are also uploaded to PyPI.
 
 Before it attaches anything, the workflow:
 
 - runs `make test` for `flowc` and `flowd`;
 - unpacks the tarball, compiles and runs `examples/hello.flow` with it,
   and links a C program against `flowd.h` and `libflowd.a`;
-- installs the wheel in a clean venv and runs the Python tests against it;
+- installs the wheel in clean venvs on CPython 3.12 and 3.14 and runs the
+  Python tests against it;
+- installs the source distribution in a clean venv outside the checkout,
+  which compiles the bundled C sources, and runs a flow with it;
+- runs `twine check` on the wheels and the source distribution;
 - runs the TypeScript tests, then installs the packed tarball in a new
-  project and runs a flow.
+  project with `FLOWD_PREFIX` set to the unpacked tarball, and runs a flow.
 
-If a build fails, no release is created. Fix the problem on `main`, then
-move the tag:
+If a build fails, no release is created and nothing is uploaded. Fix the
+problem on `main`, delete the tag and any draft release it left, then tag
+again:
 
 ```sh
 git push origin :refs/tags/v0.1.0
-git tag -f v0.1.0
+git tag -d v0.1.0
+git tag -a v0.1.0 -m v0.1.0
 git push origin v0.1.0
 ```
 
+PyPI never accepts the same file twice. If the upload succeeded and a
+later step failed, release the fix as a new version.
+
 ## What the files need
 
-- `flowd` and both bindings load libcurl and OpenSSL's libcrypto at run
-  time. On Debian and Ubuntu install `libcurl4` and `libssl3`. On macOS
-  install Homebrew's `openssl@3` and `curl`.
-- The Linux files are built on `ubuntu-latest`. An older glibc may not
-  run them.
-- The wheels are for CPython 3.12 only.
-- The macOS files target the macOS version of the runner. The wheel's
-  tag carries that version, so `pip` refuses it on an older macOS.
-- The npm package compiles a native addon when it is installed. Its
-  `binding.gyp` looks for `libflowd.a` and `flowd.h` in `../../flowd`,
-  relative to the package. That path only exists in a checkout of this
-  repository.
+- `flowd`, the macOS wheel and the TypeScript addon load libcurl and
+  OpenSSL's libcrypto at run time. On Debian and Ubuntu install `libcurl4`
+  and `libssl3`. On macOS install Homebrew's `openssl@3` and `curl`. The
+  Linux wheel carries its own copies.
+- The Linux files are built on `ubuntu-latest`. The release notes name its
+  glibc; an older glibc may not run the tarball. The wheel's tag names the
+  oldest glibc it runs on.
+- The macOS files target the macOS version of the runner. The wheel's tag
+  carries that version, so `pip` refuses it on an older macOS.
+- Where no wheel fits, `pip install pwngh-flow` builds the source
+  distribution. That needs a C compiler and the libcurl and OpenSSL
+  development files.
+- The npm package compiles a native addon when it is installed. Outside a
+  checkout it needs `FLOWD_PREFIX` set to a directory with
+  `lib/libflowd.a` and `include/flowd.h`, such as an unpacked tarball.
 
-## 5. Publish to PyPI
+## PyPI
 
-Do these once, before the first upload:
+The distribution is `pwngh-flow`; the import name is `flowd`. The `flowd`
+project on PyPI is an unrelated package.
 
-1. Pick a project name. `flowd` on PyPI belongs to another project. Set
-   the new name in `bindings/python/pyproject.toml`.
-2. On pypi.org, add a pending trusted publisher: owner `pwngh`, repository
-   `flow`, workflow `release.yml`.
-3. Add a job to `release.yml` with `permissions: id-token: write`. It
-   downloads the wheels and runs `pypa/gh-action-pypi-publish`. Trusted
-   publishing only works from a workflow, so there is no token to store.
-4. Make the Linux wheel a `manylinux` wheel. PyPI refuses the
-   `linux_x86_64` tag. `auditwheel repair` does this and copies libcurl
-   and libcrypto into the wheel. Nobody has run this for Flow yet.
+Uploads use trusted publishing, so no token is stored. The `publish-pypi`
+job runs only on a pushed `v*` tag, after every build passed, in the
+`pypi` environment with `id-token: write`. On pypi.org the project has a
+trusted publisher with these values, which must stay in step with the
+workflow:
 
-Then each release uploads from the tag build.
+| Field | Value |
+|------|-------|
+| Owner | `pwngh` |
+| Repository | `flow` |
+| Workflow | `release.yml` |
+| Environment | `pypi` |
 
-## 6. Publish to npm
+## npm
 
-Do these once, before the first publish:
-
-1. Pick a package name. `flowd` on npm belongs to another project. Set
-   the new name in `bindings/typescript/package.json`.
-2. Change `binding.gyp` so the addon builds outside a checkout. Until
-   then `npm install` of the published package fails.
-
-Then, for each release:
-
-```sh
-gh release download v0.1.0 --repo pwngh/flow --pattern 'flowd-*.tgz'
-npm login
-npm publish flowd-0.1.0.tgz --access public
-```
+The TypeScript binding is not published. `bindings/typescript/package.json`
+says `"private": true`, so `npm publish` refuses it. The name `flowd` on
+npm belongs to another project. If the binding is ever published,
+`@pwngh/flowd` is free; set that name, remove `"private"`, and publish the
+`flowd-<version>.tgz` from the release with `npm publish --access public`.

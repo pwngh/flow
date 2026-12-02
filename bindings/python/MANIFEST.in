@@ -1,0 +1,4 @@
+# The runtime's C sources, copied into csrc/ by the release workflow, so the
+# source distribution builds without the rest of the repository.
+recursive-include csrc *.c *.h
+include csrc/cjson/LICENSE

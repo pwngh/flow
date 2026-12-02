@@ -50,7 +50,10 @@ class build_one_ext(build_ext):
                     self.announce(f"removed stale extension {stale}", level=2)
 
 
+# The extension uses only the stable ABI (cffi builds it with
+# Py_LIMITED_API), so one wheel serves CPython 3.12 and newer.
 setup(
     cffi_modules=["flowd/_cffi_build.py:ffibuilder"],
     cmdclass={"build_ext": build_one_ext},
+    options={"bdist_wheel": {"py_limited_api": "cp312"}},
 )

@@ -320,6 +320,20 @@ Details worth knowing:
 
 ## Install & test
 
+From v0.1.0 on, releases are on PyPI as `pwngh-flow`. The import name is
+`flowd`. The `flowd` project on PyPI is a different, unrelated package.
+
+```sh
+pip install pwngh-flow
+python -c "import flowd"
+```
+
+The wheels cover Linux x86_64 (manylinux) and macOS arm64, for CPython 3.12
+and newer. Elsewhere pip builds the source distribution, which needs a C
+compiler and the libcurl and OpenSSL development files.
+
+From a checkout:
+
 ```sh
 ./build.sh                            # at repo root — builds flowd/libflowd.a first
 cd bindings/python && ./install.sh    # editable install (pip install -e .)

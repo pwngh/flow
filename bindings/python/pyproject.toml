@@ -3,9 +3,12 @@ requires = ["setuptools >= 64", "wheel", "cffi >= 1.16"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "flowd"
+# The import name is flowd. The distribution name differs because flowd on
+# PyPI is an unrelated project.
+name = "pwngh-flow"
 version = "0.1.0"
 description = "Python binding for the Flow runtime."
+readme = "README.md"
 requires-python = ">= 3.10"
 # API/static mode (see README.md "Installing"): cffi is needed at BUILD
 # time (in [build-system].requires above, to compile the extension that
@@ -17,6 +20,9 @@ dependencies = ["cffi >= 1.16"]
 test = ["pytest >= 7", "setuptools >= 64"]  # setuptools: the build tests run setup.py
 anthropic = ["anthropic >= 0.40"]  # for flowd.contrib.anthropic
 mcp = ["mcp >= 2.1"]              # for flowd.contrib.mcp and mcp_tools
+
+[project.urls]
+Repository = "https://github.com/pwngh/flow"
 
 [tool.setuptools]
 packages = ["flowd", "flowd.contrib"]
