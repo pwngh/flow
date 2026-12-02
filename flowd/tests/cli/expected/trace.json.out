@@ -1,0 +1,127 @@
+{
+	"manifest":	{
+		"trace_version":	"1.0",
+		"execution_id":	"exec_1970_01_01_abcdef",
+		"flow":	"adjudicate",
+		"ir_version":	"1.0",
+		"ir_hash":	"sha256:8000ccc37aa88259987380aaf82fc583ef510e08b686920257431282a4813e27",
+		"input_hash":	"sha256:056f12a93552dc44ed5039f865e0a5177d339cc07cbfe80f0b07213b738093b6",
+		"output_hash":	"sha256:d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+		"started_at":	"1970-01-01T00:00:00.000Z",
+		"ended_at":	"1970-01-01T00:00:00.000Z",
+		"elapsed_ms":	0,
+		"status":	"complete",
+		"node_count":	5,
+		"model_calls":	[{
+				"node":	"n2",
+				"provider":	"flowd-stub",
+				"model":	"risk-v1",
+				"tokens_in":	0,
+				"tokens_out":	0,
+				"cost_cents":	0
+			}],
+		"budget_summary":	{
+			"tokens_in":	0,
+			"tokens_out":	0,
+			"cost_cents":	0
+		}
+	},
+	"nodes":	[{
+			"node_id":	"n0",
+			"node_kind":	"input",
+			"effect_level":	"pure",
+			"started_at":	"1970-01-01T00:00:00.000Z",
+			"ended_at":	"1970-01-01T00:00:00.000Z",
+			"elapsed_ms":	0,
+			"invocations":	[{
+					"output":	{
+						"inline":	{
+							"amount":	750,
+							"id":	"C-17"
+						}
+					}
+				}],
+			"retries":	[],
+			"errors":	null
+		}, {
+			"node_id":	"n1",
+			"node_kind":	"tool_call",
+			"effect_level":	"deterministic",
+			"tool":	"lookup_policy",
+			"started_at":	"1970-01-01T00:00:00.000Z",
+			"ended_at":	"1970-01-01T00:00:00.000Z",
+			"elapsed_ms":	0,
+			"invocations":	[{
+					"inputs":	{
+						"id":	"C-17"
+					},
+					"output":	{
+						"inline":	{
+							"active":	false,
+							"limit":	0
+						}
+					}
+				}],
+			"retries":	[],
+			"errors":	null
+		}, {
+			"node_id":	"n2",
+			"node_kind":	"model_call",
+			"effect_level":	"model",
+			"provider":	"flowd-stub",
+			"model":	"risk-v1",
+			"tokens_in":	0,
+			"tokens_out":	0,
+			"cost_cents":	0,
+			"retry_attempts":	0,
+			"started_at":	"1970-01-01T00:00:00.000Z",
+			"ended_at":	"1970-01-01T00:00:00.000Z",
+			"elapsed_ms":	0,
+			"invocations":	[{
+					"inputs":	{
+						"amount":	750
+					},
+					"output":	{
+						"inline":	{
+							"flagged":	false,
+							"score":	0
+						}
+					}
+				}],
+			"retries":	[],
+			"errors":	null
+		}, {
+			"node_id":	"n3",
+			"node_kind":	"tool_call",
+			"effect_level":	"mutation",
+			"tool":	"record_decision",
+			"started_at":	"1970-01-01T00:00:00.000Z",
+			"ended_at":	"1970-01-01T00:00:00.000Z",
+			"elapsed_ms":	0,
+			"invocations":	[{
+					"inputs":	{
+						"id":	"C-17",
+						"score":	0
+					},
+					"output":	{
+						"inline":	false
+					}
+				}],
+			"retries":	[],
+			"errors":	null
+		}, {
+			"node_id":	"n4",
+			"node_kind":	"output",
+			"effect_level":	"pure",
+			"started_at":	"1970-01-01T00:00:00.000Z",
+			"ended_at":	"1970-01-01T00:00:00.000Z",
+			"elapsed_ms":	0,
+			"invocations":	[{
+					"output":	{
+						"inline":	2
+					}
+				}],
+			"retries":	[],
+			"errors":	null
+		}]
+}

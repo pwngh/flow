@@ -14,9 +14,9 @@ requires-python = ">= 3.10"
 dependencies = ["cffi >= 1.16"]
 
 [project.optional-dependencies]
-test = ["pytest >= 7"]
+test = ["pytest >= 7", "setuptools >= 64"]  # setuptools: the build tests run setup.py
 anthropic = ["anthropic >= 0.40"]  # for flowd.contrib.anthropic
-mcp = ["mcp >= 2.0"]              # for flowd.contrib.mcp
+mcp = ["mcp >= 2.1"]              # for flowd.contrib.mcp and mcp_tools
 
 [tool.setuptools]
 packages = ["flowd", "flowd.contrib"]

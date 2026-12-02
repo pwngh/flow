@@ -176,3 +176,32 @@ jobs:
         run: web/build.sh
       - name: Smoke-test compile + run through the modules
         run: node web/verify.js
+
+  bindings:
+    name: bindings (python + typescript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y $APT
+      - name: Build flowc
+        run: cd flowc && ./configure && make
+      # Both bindings link libflowd.a into a shared object, so it is built
+      # position-independent here.
+      - name: Build flowd (position-independent)
+        run: cd flowd && CFLAGS=-fPIC ./configure && make
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python binding tests, with the MCP SDK
+        working-directory: bindings/python
+        run: |
+          python -m pip install -e '.[test,mcp]'
+          python -m pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: TypeScript binding tests
+        working-directory: bindings/typescript
+        run: npm install && npm test
