@@ -80,7 +80,8 @@ way it did. The model step:
 The manifest alongside it carries `ir_hash` / `input_hash` / `output_hash`,
 status, and a token/cost budget. Read the JSON directly, or `open_trace(dir)`
 for a `Trace` with `.input`, `.output`, `.status`, `.budget`, `.model_calls`,
-and `.nodes`.
+and `.nodes`. After a `run`, `resume` or `replay`, `rt.last_execution_id` names
+the record that call wrote: `<trace_dir>/<flow>/<execution_id>`.
 
 ## Serve the `model()` tools with Claude — no adapter code
 
@@ -237,10 +238,9 @@ Details worth knowing:
   calls are serialized, and the C runtime runs on a worker thread, off the
   event loop. Use one server per `Runtime`, and keep host state that is bound
   to a thread out of the tools.
-- **One trace directory per server.** The runtime does not report which record
-  a run wrote, so the server finds it by what appeared. If another process
-  writes to the same directory during a call, the result leaves `execution_id`
-  out rather than guess.
+- **The runtime names the record.** `execution_id` is the runtime's own answer
+  (`Runtime.last_execution_id`), so it is right even when another process
+  writes to the same trace directory during the call.
 - **Printing is safe.** Over stdio, a host that prints, at import or inside a
   tool, goes to stderr and cannot corrupt the protocol stream.
 - **`--ir PATH` without a host** serves recorded runs only: `flow_trace` and

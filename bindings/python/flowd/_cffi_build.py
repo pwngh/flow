@@ -114,6 +114,7 @@ ffibuilder.cdef(
     char *flowd_replay(flowd_runtime *, const char *flow_name,
                        const char *original_trace_dir,
                        const char *new_trace_dir, const char *new_model_id);
+    char *flowd_last_execution_id(flowd_runtime *);
     char *flowd_last_error_json(flowd_runtime *);
     void flowd_destroy(flowd_runtime *);
 

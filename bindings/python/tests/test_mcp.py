@@ -271,19 +271,50 @@ def test_the_client_never_sees_or_supplies_a_path_as_a_token(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["outside.json", "traces"]
 
 
-def test_execution_id_is_left_out_when_another_writer_shares_the_root(tmp_path):
+def test_execution_id_is_the_runs_own_when_another_writer_shares_the_root(tmp_path):
     Triage = load_ir(_ir("triage"))
+    other = "exec_2099_01_01_ffffff"
 
     class Impl(Triage):
         def risk_check(self, amount):
             # Another process recording into the same trace root mid-run.
-            (tmp_path / "triage" / "exec_2099_01_01_ffffff").mkdir(parents=True)
+            (tmp_path / "triage" / other).mkdir(parents=True, exist_ok=True)
             return {"score": 1, "flagged": False}
 
+    async def body(c):
+        run = await c.call_tool("triage", {"input": 50})
+        trace = await c.call_tool("flow_trace", {"execution_id": run.structured_content["execution_id"]})
+        replay = await c.call_tool("flow_replay", {"execution_id": run.structured_content["execution_id"]})
+        return run, trace, replay
+
     with Runtime(Impl(), trace_dir=str(tmp_path)) as rt:
-        res = session(rt, lambda c: c.call_tool("triage", {"input": 50}))
+        res, trace, replay = session(rt, body)
     assert res.is_error is False and res.structured_content["output"] == 1
-    assert "execution_id" not in res.structured_content
+    execution_id = res.structured_content["execution_id"]
+    assert execution_id != other
+    manifest = json.loads((tmp_path / "triage" / execution_id / "manifest.json").read_text())
+    assert manifest["execution_id"] == execution_id and manifest["status"] == "complete"
+    assert trace.structured_content["execution_id"] == execution_id
+    assert replay.is_error is False and replay.structured_content["identical"] is True
+
+
+def test_suspended_run_names_its_record_when_another_writer_shares_the_root(tmp_path):
+    (tmp_path / "gate" / "exec_2099_01_01_ffffff").mkdir(parents=True)
+    decision = {"approver": "a@b", "ok": True}
+
+    async def body(c):
+        first = await c.call_tool("gate", {"input": "approve?"})
+        (tmp_path / "gate" / "exec_2099_01_02_ffffff").mkdir()
+        second = await c.call_tool(
+            "flow_resume", {"token": first.structured_content["token"], "decision": decision}
+        )
+        return first.structured_content, second.structured_content
+
+    with Runtime(gate_host(), trace_dir=str(tmp_path)) as rt:
+        first, second = session(rt, body)
+    status = lambda r: json.loads(
+        (tmp_path / "gate" / r["execution_id"] / "manifest.json").read_text())["status"]
+    assert status(first) == "suspended" and status(second) == "complete"
 
 
 def test_named_parameter_flow_rejects_an_argument_it_does_not_declare(tmp_path):

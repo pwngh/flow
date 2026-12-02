@@ -481,6 +481,22 @@ class Runtime:
         _lib.free(out)
         return json.loads(value)
 
+    @property
+    def last_execution_id(self):
+        """The execution id of the record the most recent ``run``, ``resume``
+        or ``replay`` wrote, or ``None`` if that call wrote no trace.
+
+        The record is ``<trace_dir>/<flow>/<execution_id>``. A suspended or
+        failed run reports its record too; a resume reports the new one.
+        """
+        self._check_open()
+        out = _lib.flowd_last_execution_id(self._rt)
+        if out == _ffi.NULL:
+            return None
+        value = _ffi.string(out).decode("utf-8")
+        _lib.free(out)
+        return value
+
     def _sole_flow(self):
         flows = self._ir.get("flows", [])
         if len(flows) == 1:
