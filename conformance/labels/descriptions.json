@@ -140,6 +140,34 @@
     "label": "change",
     "source": "name"
    }
+  },
+  {
+   "tool": {
+    "name": "records_tool",
+    "description": "Reads records.Creates a record.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "read",
+    "source": "name"
+   }
+  },
+  {
+   "tool": {
+    "name": "records_tool",
+    "description": "Reads records.﻿Creates a record.",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   },
+   "want": {
+    "label": "change",
+    "source": "name"
+   }
   }
  ]
 }

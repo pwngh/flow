@@ -88,8 +88,16 @@ that it reports what Python reports for the sample:
 `scripts/make_session_sample.py` writes with Python's own reader. The hash
 chain needs the key that sealed the file. The sample ships with its synthetic
 key; for your own files the key stays on your machine, so the viewer checks
-everything else and says the chain was not checked. Tool labels come later,
-with the label rules (milestone 2).
+everything else and says the chain was not checked.
+
+Each tool call shows a display label, `read`, `change` or `unknown`, and where
+it came from: Claude Code's own tool table, a word in the tool's name, or a
+word in the first sentence of its description. `web/lib/labels.js` ports
+Python's labeler; the build reads the rules from Python's own
+`bindings/python/flowd/session/label_rules.json`, and `verify.js` runs the
+shared cases in `conformance/labels/`. A label is for reading only: it never
+grants permission and never decides the release gate. Labels a person
+accepted live on their machine, so the page does not have them.
 
 ## How it's built
 

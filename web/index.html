@@ -146,6 +146,7 @@
   .s-chain { border-top:1px solid var(--line); padding:8px 0; }
   .s-turn { margin:6px 0 6px 12px; font:12px/1.5 ui-monospace, monospace; overflow-wrap:anywhere; white-space:pre-wrap; }
   .s-call { margin-left:12px; color:var(--mut); }
+  .s-label { color:var(--accent); }
   .s-ok { color:var(--ok); } .s-bad { color:var(--err); }
   .rec-note:empty { display:none; }
   .tool-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap;
@@ -294,6 +295,7 @@
 <script src="examples.js"></script>
 <script src="sessions.js"></script>
 <script src="lib/session.js"></script>
+<script src="lib/labels.js"></script>
 <script src="lib/model.js"></script>
 <script src="lib/recorded.js"></script>
 <script src="lib/cost.js"></script>
@@ -1264,7 +1266,21 @@ async function showSession(textPromise, keyHex, label) {
   } catch (e) { if (id === sessOpenId) view.innerHTML = '<div class="diag-msg">' + esc(e.message) + '</div>'; return; }
   try { d = FlowSession.derive(s); }
   catch (e) { s.reasons.push('chains could not be derived: ' + e.message); }
+  /* Each tool call's display label, from the definition the model was sent. */
+  const labels = new Map();
+  try {
+    for (const c of d.chains)
+      for (const t of c.tool_calls) {
+        const tools = (c.rounds[t.round] || {}).body && Array.isArray(c.rounds[t.round].body.tools) ? c.rounds[t.round].body.tools : [];
+        const def = tools.find(x => x && x.name === t.name) || { name: t.name };
+        labels.set(t, await FlowLabels.labelTool(def, LABEL_RULES, null, FlowSession.canon));
+      }
+  } catch (_) {}
   if (id !== sessOpenId) return;
+  const labelText = t => { const l = labels.get(t); if (!l) return '';
+    const source = l.source === 'user' ? 'accepted by a person' : l.source === 'none' ? 'no rule matched'
+      : l.why === 'claude_code' ? "Claude Code's tool table" : l.why;
+    return ' <span class="s-label" title="a display label, never permission">[' + esc(l.label) + ' &middot; ' + esc(source) + ']</span>'; };
   const str = v => typeof v === 'string' ? v : '?';
   const h = s.header || {}, cls = st => st === 'sealed' || st === 'eligible' ? 's-ok' : 's-bad';
   const chainNote = s.chainChecked ? 'hash chain checked with ' + esc(label === 'sample' ? "the sample's synthetic key" : 'the key')
@@ -1288,7 +1304,7 @@ async function showSession(textPromise, keyHex, label) {
         const said = blockText(Array.isArray(content) ? content.filter(b => b && b.type === 'text') : content);
         html += '<div class="s-turn">model, round ' + (i + 1) + (r.ok ? '' : ' (did not complete)') + ': ' + esc(said || '(no text)');
         for (const t of c.tool_calls.filter(t => t.round === i))
-          html += '<div class="s-call">&rarr; ' + esc(t.name) + ' ' + esc(JSON.stringify(t.input)) + '<br>&larr; ' +
+          html += '<div class="s-call">&rarr; ' + esc(t.name) + labelText(t) + ' ' + esc(JSON.stringify(t.input)) + '<br>&larr; ' +
             (t.answered ? (t.is_error ? '<span class="s-bad">error</span> ' : '') + esc(blockText(t.result) || JSON.stringify(t.result)) : 'no result') + '</div>';
         html += '</div>';
       });

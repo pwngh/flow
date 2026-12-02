@@ -84,6 +84,7 @@
 - Without a key, the playground answers a `model()` call from `examples/recorded/<example>.json` when the tool, model id, output type and arguments match, and labels the answer recorded or synthetic; `scripts/record_examples.mjs` records real answers with a maintainer's key.
 - The playground shows each run's token usage and an estimated cost from a sample price table, summed before one half-even rounding by `@pwngh/money` 0.3.0 (`web/vendor/money.js`, pinned by SHA-256 in `web/vendor/PIN`).
 - The playground opens `flow-session(5)` files and a synthetic HR, Jira and Slack sample: it checks the seal and shows each chain's status, model turns and tool calls (`web/lib/session.js`, checked against Python on `conformance/sessions/hr-assistant.expected.json`).
+- The playground's session viewer labels each tool call `read`, `change` or `unknown` with its source, using Python's `label_rules.json` and checked against `conformance/labels/` (`web/lib/labels.js`).
 
 ### Documentation
 
