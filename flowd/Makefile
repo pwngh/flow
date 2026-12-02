@@ -14,7 +14,7 @@
 #                from C, or via the Python and TypeScript bindings.
 #   flowd        The CLI binary. Links statically against libflowd.a.
 #                Surface: --version, --help, plus the run, trace,
-#                replay and diff subcommands and the test-only
+#                rerun, replay and diff subcommands and the test-only
 #                --load-ir, all wired through libflowd's public API.
 #
 # To build from a clean checkout:
@@ -81,8 +81,8 @@ CLI_OBJS = src/main.o
 
 # Test binaries link against libflowd.a. They live under tests/api/
 # and are built as part of `make test`.
-TEST_OBJS = tests/api/test_value.o tests/api/test_exec.o tests/api/test_trace.o tests/api/test_gateway.o tests/api/test_suspension.o tests/api/test_anthropic.o tests/api/test_budget_cancel.o tests/api/test_replay_restore.o tests/api/mock_server.o
-TEST_BINS = tests/api/test_value tests/api/test_exec tests/api/test_trace tests/api/test_gateway tests/api/test_suspension tests/api/test_anthropic tests/api/test_budget_cancel tests/api/test_replay_restore
+TEST_OBJS = tests/api/test_value.o tests/api/test_exec.o tests/api/test_trace.o tests/api/test_gateway.o tests/api/test_suspension.o tests/api/test_anthropic.o tests/api/test_budget_cancel.o tests/api/test_replay_restore.o tests/api/test_cli_model.o tests/api/mock_server.o
+TEST_BINS = tests/api/test_value tests/api/test_exec tests/api/test_trace tests/api/test_gateway tests/api/test_suspension tests/api/test_anthropic tests/api/test_budget_cancel tests/api/test_replay_restore tests/api/test_cli_model
 
 # ---------------------------------------------------------------------
 # Top-level targets
@@ -136,7 +136,7 @@ src/adapters/anthropic.o: src/adapters/anthropic.c src/adapters/anthropic.h src/
 src/flowd.o: src/flowd.c src/flowd.h src/exec.h src/gateway.h src/ir_load.h src/util.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/flowd.c
 
-src/main.o: src/main.c src/flowd.h src/ir_load.h src/value.h src/trace.h src/util.h src/stub_host.h src/cjson/cJSON.h
+src/main.o: src/main.c src/flowd.h src/adapters/anthropic.h src/ir_load.h src/value.h src/trace.h src/util.h src/stub_host.h src/cjson/cJSON.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ src/main.c
 
 # cJSON is third-party. Built with the relaxed GEN_CFLAGS so its
@@ -198,6 +198,12 @@ tests/api/test_replay_restore.o: tests/api/test_replay_restore.c src/flowd.h
 
 tests/api/test_replay_restore: tests/api/test_replay_restore.o libflowd.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_replay_restore.o libflowd.a $(LDLIBS)
+
+tests/api/test_cli_model.o: tests/api/test_cli_model.c tests/api/mock_server.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ tests/api/test_cli_model.c
+
+tests/api/test_cli_model: tests/api/test_cli_model.o tests/api/mock_server.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_cli_model.o tests/api/mock_server.o $(LDLIBS) -lpthread
 
 test: flowd $(TEST_BINS)
 	./tests/run.sh

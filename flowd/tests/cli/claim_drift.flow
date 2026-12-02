@@ -1,0 +1,31 @@
+# claim_drift.flow — claim.flow with a changed mutation input.
+#
+# The mutation step gets `risk.score + 1` instead of `risk.score`, so a
+# run recorded with claim.ir.json cannot be restored against this IR:
+# the re-derived input no longer matches the record (R157).
+# claim_drift.ir.json is this file compiled with flowc; regenerate it
+# with:
+#
+#   flowc tests/cli/claim_drift.flow -o tests/cli/claim_drift.ir.json
+
+type Claim  = { id: string, amount: int }
+type Policy = { limit: int, active: bool }
+type Risk   = { score: int, flagged: bool }
+
+tool lookup_policy(id: string) -> Policy
+  effect deterministic
+
+tool risk_check(amount: int) -> Risk
+  effect model("risk-v1")
+
+tool record_decision(id: string, score: int) -> bool
+  effect mutation
+
+flow adjudicate(Claim) -> int {
+  policy = lookup_policy(it.id)
+  risk   = risk_check(it.amount)
+  saved  = record_decision(it.id, risk.score + 1)
+  if it.amount > 1000 then 3
+  else if it.amount > 100 then 2
+  else 1
+}
