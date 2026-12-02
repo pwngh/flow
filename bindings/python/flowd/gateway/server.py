@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 import httpx2
 
 from ..session import chain, wire
+from ..session.log import Template
 
 log = logging.getLogger("flowd.gateway")
 
@@ -85,7 +86,7 @@ class Outbox:
         room = self.limit + (self.limit // 64 if seal else 0)
         if self.size + len(message) > room:
             self.dropped += 1
-            log.warning("recorder outbox full: dropped a %d-byte copy", len(message))
+            log.warning(Template("recorder outbox full: dropped a %d-byte copy"), len(message))
             return False
         self._items.append(message)
         self.size += len(message)
@@ -118,7 +119,7 @@ class Outbox:
                     writer.write(message)
                     await writer.drain()
             except OSError:
-                log.warning("recorder connection lost")
+                log.warning(Template("recorder connection lost"))
             finally:
                 self.connected = False
                 writer.close()
@@ -189,7 +190,7 @@ class Gateway:
             ))
         else:
             self.outbox.dropped += 1
-            log.warning("event %d too large for the recorder outbox: dropped", n)
+            log.warning(Template("event %d too large for the recorder outbox: dropped"), n)
         return n
 
     def _seal(self, sid: str) -> None:
@@ -395,15 +396,24 @@ def run(port: int, upstream: str) -> int:
 
     import uvicorn
 
-    from ..session.home import flow_home, install_key
+    import sys
+
+    from ..session.home import PrivacyError, check_private, flow_home, install_key
+    from ..session.log import setup
 
     os.umask(0o077)
+    setup()  # every log line, uvicorn's too, goes through the payload filter
     home = flow_home()
+    try:
+        check_private(home)
+    except PrivacyError as exc:
+        print(f"flow gateway: {exc}", file=sys.stderr)
+        return 2
     app = Gateway(upstream, install_key(home), wire.socket_path(home))
     # On SIGTERM, streams still open after 10 s are cut, recorded as
     # incomplete, and then every session is sealed.
     config = uvicorn.Config(app, host="127.0.0.1", port=port, lifespan="on", log_level="warning",
-                            access_log=False, server_header=False, date_header=False,
+                            log_config=None, access_log=False, server_header=False, date_header=False,
                             timeout_graceful_shutdown=10)
     server = uvicorn.Server(config)
     server.run()

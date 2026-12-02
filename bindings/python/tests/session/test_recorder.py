@@ -24,8 +24,9 @@ from flowd.session.recorder import serve as serve_recorder  # noqa: E402
 
 
 class RecorderThread:
-    def __init__(self, home):
+    def __init__(self, home, redactor=None):
         self.home = home
+        self.redactor = redactor
         self.loop = asyncio.new_event_loop()
         self.ready = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -33,7 +34,7 @@ class RecorderThread:
     def _run(self):
         async def main():
             ready = asyncio.Event()
-            self.task = asyncio.ensure_future(serve_recorder(self.home, KEY, ready))
+            self.task = asyncio.ensure_future(serve_recorder(self.home, KEY, ready, redactor=self.redactor))
             await ready.wait()
             self.ready.set()
             try:

@@ -16,15 +16,17 @@ import hmac
 import json
 import logging
 import os
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .. import __version__
-from . import anthropic, chain, wire
+from . import anthropic, chain, redact, retention, wire
 from .chains import RULE_VERSION
-from .home import ensure_dir, install_key
+from .home import check_private, ensure_dir, install_key, load_config
+from .log import Safe, Template
 from .writer import SessionWriter, session_path
 
 log = logging.getLogger("flowd.recorder")
@@ -91,9 +93,10 @@ class _File:
 
 
 class Recorder:
-    def __init__(self, home: Path, key: bytes):
+    def __init__(self, home: Path, key: bytes, redactor: redact.Redactor | None = None):
         self.home = Path(home)
         self.key = key
+        self.redactor = redactor or redact.Redactor(key)
         self.files: dict[tuple[str, str], _File] = {}
 
     # Messages are handled one at a time on one event loop, in arrival order.
@@ -119,7 +122,7 @@ class Recorder:
                 "api": "anthropic-messages",
                 "upstream": upstream,
                 "data": "synthetic",
-                "redaction": {"policy": "none", "version": 0},
+                "redaction": {"policy": redact.POLICY, "version": redact.VERSION},
                 "chain_rule_version": RULE_VERSION,
                 "recorder_version": __version__,
                 "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
@@ -141,13 +144,18 @@ class Recorder:
             return
         body, meta = wire.split_payload(payload, header["body_size"])
         if meta.get("kind") == "request":
-            headers = meta.get("headers", [])
-            ids = tuple(_header(headers, f"x-claude-code-{k}") for k in ("prompt-id", "request-class", "agent-id"))
-            f.ids[n] = ids
             content = request_content(meta, body)
         else:
-            ids = f.ids.pop(meta.get("request_n"), (None, None, None))
             content = response_content(meta, body)
+        del body
+        # Redaction happens here, before the writer or a log sees the content.
+        content, changed = self.redactor.event(meta.get("kind"), content)
+        if meta.get("kind") == "request":
+            headers = content["headers"]
+            ids = tuple(_header(headers, f"x-claude-code-{k}") for k in ("prompt-id", "request-class", "agent-id"))
+            f.ids[n] = ids
+        else:
+            ids = f.ids.pop(meta.get("request_n"), (None, None, None))
         f.writer.event({
             "n": n,
             "event_hmac": header["event_hmac"],
@@ -157,7 +165,7 @@ class Recorder:
             "request_class": ids[1],
             "agent_id": ids[2],
             "content": content,
-            "redacted": [],
+            "redacted": changed,
         })
 
     def close_idle(self, now: float | None = None) -> None:
@@ -183,7 +191,7 @@ class Recorder:
                     if header.get("source") == "proxy" and proxy is None:
                         from ..proxy.record import ProxyRecord
 
-                        proxy = ProxyRecord(header, str(self.home))
+                        proxy = ProxyRecord(header, str(self.home), redact=self.redactor.json)
                     parts = urlsplit(header.get("upstream") or "")
                     upstream = f"{parts.scheme}://{parts.netloc}" if parts.netloc else None
                     continue
@@ -196,17 +204,19 @@ class Recorder:
                     else:
                         self.handle(header, payload, upstream)
                 except (AttributeError, KeyError, TypeError, ValueError) as exc:
-                    log.warning("a malformed %s message was skipped (%s)", header.get("type"), type(exc).__name__)
+                    log.warning(Template("a malformed message was skipped (%s)"), Safe(type(exc).__name__))
         except (asyncio.IncompleteReadError, ConnectionError, ValueError):
-            log.warning("a sender connection ended mid-message")
+            log.warning(Template("a sender connection ended mid-message"))
         finally:
             if proxy is not None:
                 proxy.close(seal)
             writer.close()
 
 
-async def serve(home: Path, key: bytes, ready: asyncio.Event | None = None) -> None:
-    recorder = Recorder(home, key)
+async def serve(home: Path, key: bytes, ready: asyncio.Event | None = None, *,
+                redactor: redact.Redactor | None = None, retention_days: int = retention.DEFAULT_DAYS) -> None:
+    recorder = Recorder(home, key, redactor)
+    retention.apply(home, retention_days)
     path = wire.socket_path(home)
     try:
         path.unlink()  # a socket left by a recorder that stopped
@@ -218,9 +228,14 @@ async def serve(home: Path, key: bytes, ready: asyncio.Event | None = None) -> N
         ready.set()
     try:
         async with server:
+            ticks = 0
             while True:
                 await asyncio.sleep(60)
                 recorder.close_idle()
+                ticks += 1
+                if ticks % (24 * 60) == 0:  # once a day
+                    open_paths = [f.writer.path for f in recorder.files.values()]
+                    retention.apply(home, retention_days, keep=open_paths)
     finally:
         recorder.close_all()
 
@@ -231,9 +246,22 @@ def run() -> int:
 
     from .home import flow_home
 
+    from .home import PrivacyError
+    from .log import setup
+
     os.umask(0o077)
-    home = ensure_dir(flow_home())
+    setup()
+    home = flow_home()
+    try:
+        check_private(home)
+        config = load_config(home)
+    except PrivacyError as exc:
+        print(f"flow recorder: {exc}", file=sys.stderr)
+        return 2
+    home = ensure_dir(home)
     key = install_key(home)
+    rules = config["redact"]
+    redactor = redact.Redactor(key, patterns=rules.get("patterns", ()), keys=rules.get("keys", ()))
 
     async def main():
         task = asyncio.current_task()
@@ -241,7 +269,7 @@ def run() -> int:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, task.cancel)
         try:
-            await serve(home, key)
+            await serve(home, key, redactor=redactor, retention_days=config["retention_days"])
         except asyncio.CancelledError:
             pass
 

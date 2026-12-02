@@ -6,7 +6,9 @@ private to the user (0700) and every file in it 0600.
 
 from __future__ import annotations
 
+import json
 import os
+import stat
 from pathlib import Path
 
 KEY_BYTES = 32
@@ -63,3 +65,52 @@ def install_key(home: Path) -> bytes:
         f.flush()
         os.fsync(f.fileno())
     return read_key(home)
+
+
+class PrivacyError(RuntimeError):
+    """Flow's files are readable by others, or a setting is refused."""
+
+
+def check_private(home: Path) -> None:
+    """Refuse a FLOW_HOME, or anything Flow keeps in it, that others can
+    read or write, or that is a symbolic link."""
+    home = Path(home)
+    if not home.exists() and not home.is_symlink():
+        return
+    paths = [home]
+    for name in ("key", "config.json", "sessions", "proxy", "agents", "logs"):
+        top = home / name
+        paths.append(top)
+        if top.is_dir() and not top.is_symlink():
+            paths += sorted(top.rglob("*"))
+    for path in paths:
+        try:
+            st = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            raise PrivacyError(f"{path} is a symbolic link; Flow's files must be its own")
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & 0o077:
+            raise PrivacyError(f"{path} is mode {mode:o}; others must not have access "
+                               f"(chmod {'700' if stat.S_ISDIR(st.st_mode) else '600'} {path})")
+
+
+def load_config(home: Path) -> dict:
+    """``$FLOW_HOME/config.json``, or the defaults. Real data is refused
+    until the privacy review (milestone 6)."""
+    path = home / "config.json"
+    try:
+        config = json.loads(path.read_text())
+    except FileNotFoundError:
+        config = {}
+    if not isinstance(config, dict):
+        raise PrivacyError(f"{path} must hold a JSON object")
+    config.setdefault("data", "synthetic")
+    config.setdefault("retention_days", 30)
+    config.setdefault("redact", {})
+    if config["data"] == "real":
+        raise PrivacyError("recording real data is refused until Flow's privacy review; use synthetic data")
+    if config["data"] != "synthetic":
+        raise PrivacyError(f"{path}: data must be \"synthetic\"")
+    return config
