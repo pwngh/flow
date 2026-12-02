@@ -1,6 +1,7 @@
 {
   "name": "flowd",
   "version": "0.1.0",
+  "private": true,
   "description": "TypeScript binding for the Flow runtime.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

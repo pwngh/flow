@@ -41,7 +41,7 @@
 #include "stub_host.h"
 #include "cjson/cJSON.h"
 
-#define FLOWD_VERSION "0.1.0-phase1"
+#define FLOWD_VERSION "0.1.0"
 
 static void
 print_help(void)

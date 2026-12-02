@@ -18,16 +18,22 @@ this file) and are overridable for out-of-tree builds:
     FLOWD_OPENSSL_LIBDIR  libcrypto lib dir   (default Homebrew openssl@3)
     FLOWD_CURL_LIBDIR     libcurl lib dir     (default Homebrew curl, optional)
 
-libflowd.a references libcrypto (SHA256) and libcurl (the model
+The source distribution has no libflowd.a. The release workflow copies the
+runtime's C sources into ``csrc/`` beside setup.py, and when libflowd.a is
+not found they are compiled into the extension instead.
+
+libflowd references libcrypto (SHA256) and libcurl (the model
 gateway's HTTP adapters), so both are linked.
 """
 
+import glob
 import os
 
 from cffi import FFI
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.abspath(os.path.join(_HERE, "..", "..", ".."))
+_BUNDLED = os.path.join(os.path.dirname(_HERE), "csrc")
 
 FLOWD_SRC = os.environ.get("FLOWD_SRC", os.path.join(_REPO, "flowd", "src"))
 LIBFLOWD_A = os.environ.get("FLOWD_LIB", os.path.join(_REPO, "flowd", "libflowd.a"))
@@ -130,6 +136,22 @@ ffibuilder.cdef(
     """
 )
 
+def _runtime():
+    """How the runtime gets into the extension: libflowd.a when there is one,
+    otherwise the C sources a source distribution carries in csrc/."""
+    if os.path.exists(LIBFLOWD_A) or not os.path.isdir(_BUNDLED):
+        return {"include_dirs": [FLOWD_SRC], "extra_objects": [LIBFLOWD_A]}
+    sources = sorted(
+        glob.glob(os.path.join(_BUNDLED, "*.c"))
+        + glob.glob(os.path.join(_BUNDLED, "adapters", "*.c"))
+        + glob.glob(os.path.join(_BUNDLED, "cjson", "*.c"))
+    )
+    includes = [_BUNDLED]
+    for libdir in _LIBRARY_DIRS:
+        includes.append(os.path.join(os.path.dirname(libdir), "include"))
+    return {"include_dirs": includes, "sources": sources}
+
+
 # Two heap helpers so callback return values land in the SAME allocator
 # the runtime free()s (a cffi-owned buffer must never be handed back).
 ffibuilder.set_source(
@@ -153,10 +175,9 @@ ffibuilder.set_source(
         return p;
     }
     """,
-    include_dirs=[FLOWD_SRC],
-    extra_objects=[LIBFLOWD_A],
     libraries=["crypto", "curl"],
     library_dirs=_LIBRARY_DIRS,
+    **_runtime(),
 )
 
 
