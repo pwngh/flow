@@ -269,7 +269,9 @@ it never opens a path the caller supplies.  A token resumes once: a
 resume that completes or suspends again spends it, and a later
 resume fails with
 .BR R159 .
-A resume that fails leaves the token usable.
+So does a resume that fails after a step past the gate started.  A
+resume that fails before that, such as on a decision of the wrong
+type, leaves the token usable.
 .RE
 .PP
 .RS

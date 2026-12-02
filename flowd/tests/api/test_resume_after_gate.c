@@ -11,6 +11,12 @@
  *     notify(a.approver)              mutation, after the gate
  *   }
  *
+ *   flow late(string) -> bool {
+ *     a = await_human_approval(it)
+ *     n = notify(a.approver)          mutation, after the gate
+ *     flaky(a.approver)               fails, after the gate
+ *   }
+ *
  *   flow twice(string) -> bool {
  *     a = await_human_approval(it)
  *     r = record(a.approver)
@@ -23,6 +29,8 @@
  * not the mutation that succeeded, and not the one that failed. Replay
  * of the suspended record is refused with R158. Replay of the resumed
  * record restores every node, the decision included, and calls nothing.
+ * A resume that fails after a step past the gate ran spends the token,
+ * so a retry cannot repeat that step.
  *
  * Exit 0 on success, non-zero on failure (run.sh checks the code).
  */
@@ -108,6 +116,10 @@ static const char *IR =
     "{\"name\":\"n\",\"expr\":{\"kind\":\"call\",\"tool\":\"lookup\",\"args\":[{\"field\":\"who\",\"value\":{\"kind\":\"path\",\"segments\":[\"a\",\"approver\"]}}]}},"
     "{\"name\":\"j\",\"expr\":{\"kind\":\"call\",\"tool\":\"judge\",\"args\":[{\"field\":\"who\",\"value\":{\"kind\":\"path\",\"segments\":[\"a\",\"approver\"]}}]}}],"
     "\"return\":{\"kind\":\"call\",\"tool\":\"notify\",\"args\":[{\"field\":\"who\",\"value\":{\"kind\":\"path\",\"segments\":[\"a\",\"approver\"]}}]}},"
+    "{\"name\":\"late\",\"params\":[{\"name\":\"it\",\"type\":\"string\",\"implicit\":true}],\"output\":\"bool\",\"bindings\":["
+    "{\"name\":\"a\",\"expr\":{\"kind\":\"call\",\"tool\":\"await_human_approval\",\"args\":[{\"field\":\"prompt\",\"value\":{\"kind\":\"path\",\"segments\":[\"it\"]}}]}},"
+    "{\"name\":\"n\",\"expr\":{\"kind\":\"call\",\"tool\":\"notify\",\"args\":[{\"field\":\"who\",\"value\":{\"kind\":\"path\",\"segments\":[\"a\",\"approver\"]}}]}}],"
+    "\"return\":{\"kind\":\"call\",\"tool\":\"flaky\",\"args\":[{\"field\":\"what\",\"value\":{\"kind\":\"path\",\"segments\":[\"a\",\"approver\"]}}]}},"
     "{\"name\":\"twice\",\"params\":[{\"name\":\"it\",\"type\":\"string\",\"implicit\":true}],\"output\":\"bool\",\"bindings\":["
     "{\"name\":\"a\",\"expr\":{\"kind\":\"call\",\"tool\":\"await_human_approval\",\"args\":[{\"field\":\"prompt\",\"value\":{\"kind\":\"path\",\"segments\":[\"it\"]}}]}},"
     "{\"name\":\"r\",\"expr\":{\"kind\":\"call\",\"tool\":\"record\",\"args\":[{\"field\":\"what\",\"value\":{\"kind\":\"path\",\"segments\":[\"a\",\"approver\"]}}]}},"
@@ -324,11 +336,59 @@ test_two_gates(void)
     flowd_destroy(rt);
 }
 
+static void
+test_failed_resume_spends_the_token(void)
+{
+    n_record = n_flaky = n_lookup = n_judge = n_notify = 0;
+    flowd_runtime *rt = load();
+    if (!rt) { bad("late/load", NULL); return; }
+    char c[128];
+    const char *decision = "{\"approver\":\"ops\",\"ok\":true}";
+
+    char *s1 = NULL, *s2 = NULL;
+    char *out = flowd_run_named(rt, "late", "\"go\"", ROOT, &s1);
+    check(out == NULL && s1 != NULL, "late/run suspends", out);
+    free(out);
+
+    /* A decision of the wrong type fails before any later step runs.
+     * The token stays usable so the host can correct it. */
+    out = s1 ? flowd_resume(rt, s1, "{\"approver\":7}", &s2) : NULL;
+    char *err = flowd_last_error_json(rt);
+    counts(c, sizeof c);
+    check(out == NULL && err && !strstr(err, "R159")
+          && strcmp(c, "record=0 flaky=0 lookup=0 judge=0 notify=0") == 0,
+          "late/a bad decision fails and runs nothing", err ? err : c);
+    free(out); free(err);
+
+    /* notify runs, then flaky fails: the resume fails after a step
+     * past the gate had its effect. */
+    out = s1 ? flowd_resume(rt, s1, decision, &s2) : NULL;
+    err = flowd_last_error_json(rt);
+    counts(c, sizeof c);
+    check(out == NULL && err && strstr(err, "R101")
+          && strcmp(c, "record=0 flaky=1 lookup=0 judge=0 notify=1") == 0,
+          "late/resume fails after notify ran", err ? err : c);
+    free(out); free(err);
+
+    /* A retry would send notify again. The token is spent instead. */
+    out = s1 ? flowd_resume(rt, s1, decision, &s2) : NULL;
+    err = flowd_last_error_json(rt);
+    counts(c, sizeof c);
+    check(out == NULL && err && strstr(err, "R159")
+          && strcmp(c, "record=0 flaky=1 lookup=0 judge=0 notify=1") == 0,
+          "late/a retry is refused (R159) and repeats nothing", err ? err : c);
+    free(out); free(err);
+
+    free(s1); free(s2);
+    flowd_destroy(rt);
+}
+
 int main(void) {
     rm_rf(ROOT);
     rm_rf(REPLAY);
     test_steps_after_the_gate();
     test_two_gates();
+    test_failed_resume_spends_the_token();
     printf("test_resume_after_gate: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;
 }

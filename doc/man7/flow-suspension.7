@@ -99,10 +99,12 @@ exclusively, so of two resumes racing on one token exactly one
 runs.  When the resume completes or suspends again the token is
 spent, and any later resume fails with
 .BR R159 .
-When the resume fails (the decision has the wrong type, a tool
-after the gate fails) the claim is dropped and the token stays
-usable, so the host can correct the decision or retry.  Steps after
-the gate may then run again; make their mutations idempotent.  If
+When the resume fails before any step after the gate starts (the
+decision has the wrong type) the claim is dropped and the token
+stays usable, so the host can correct the decision.  When it fails
+after a step past the gate started (a tool after the gate fails)
+the token is spent too: a retry would run that step again and repeat
+its effects.  The failed resume's trace records what ran.  If
 the process dies in the middle of a resume the claim stays; remove
 the
 .I .resumed

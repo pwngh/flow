@@ -459,7 +459,9 @@ class Runtime:
         The runtime looks ``token`` up under this Runtime's ``trace_dir`` and
         never opens it as a path. A token resumes once: when the resume
         completes or suspends again, a second resume raises ``FlowdError``
-        with code ``R159``. A resume that fails leaves the token usable.
+        with code ``R159``. So does one after a resume that failed once a step
+        past the gate had started. A resume that fails before that (a decision
+        of the wrong type) leaves the token usable.
         """
         self._check_open()
         susp = _ffi.new("char **")

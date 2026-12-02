@@ -429,8 +429,10 @@ char *flowd_replay(flowd_runtime *rt,
  *
  *                    A token resumes once. When a resume completes or
  *                    suspends again, the token is spent and a second
- *                    resume fails with R159. A resume that fails (a
- *                    decision of the wrong type, a failing tool)
+ *                    resume fails with R159. So does a resume that
+ *                    failed after a step past the gate started: a
+ *                    retry would repeat that step. A resume that
+ *                    fails before that (a decision of the wrong type)
  *                    leaves the token usable, so the host can retry.
  *                    Two resumes racing on one token: one runs, the
  *                    other fails with R159.
