@@ -392,7 +392,8 @@ the run was printed; for
 .BR rerun ,
 the run was re-executed and its new trace was written; for
 .BR eval ,
-every run was replayed and none changed; for
+at least one run was replayed, none changed and none failed
+(skipped runs do not count); for
 .BR replay ,
 the compared fields show no divergences; for
 .BR diff ,
@@ -408,7 +409,7 @@ the IR failed to load or the flow errored during execution; for
 the IR failed to load, it does not declare the recorded flow, or the
 re-execution failed; for
 .BR eval ,
-at least one run changed; for
+at least one run changed and none failed; for
 .BR replay ,
 the traces diverge.
 .TP
