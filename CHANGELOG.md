@@ -17,9 +17,16 @@
 - A trace is byte-identical for the same IR, input and tool results when `SOURCE_DATE_EPOCH` and `FLOWD_EXECUTION_ID_SUFFIX` are set to the same values (`audit.log` excepted).
 - `flowd_replay` re-executes a recorded run into a new trace; with a model id it invokes only the model calls again, on the recorded inputs. A `mutation` is never invoked again.
 - `flowd diff <a> <b>` reports the per-node differences between two traces as JSON; `flowd replay <a> <b>` strictly compares two existing traces, without running the flow, and exits 1 on any difference.
-- `flowd_run` returns a suspension token when a flow reaches `await_human_approval`; `flowd_resume` continues it in a new trace linked by `resumed_from`, and the suspended trace is unchanged.
+- `flowd trace <trace_dir>` prints one recorded run step by step; `--json` prints its manifest and node records.
+- `flowd rerun <ir.json> <trace_dir>` re-executes a recorded run into a new trace with every step restored; `--model` runs the model steps again on another model, which from the command line must be a `claude-*` id with `ANTHROPIC_API_KEY` set.
+- `flowd eval <ir.json> <traces_dir>` re-executes every recorded run under a directory and reports the runs and steps that changed; it exits 0 when no replayed run changed, 1 when one did, and 2 when a run could not be replayed.
+- `flowd_last_execution_id` returns the execution id of the trace the last run, resume or replay wrote (`Runtime.last_execution_id` in Python, `Runtime.lastExecutionId` in TypeScript).
+- `flowd_run` returns a suspension token when a flow reaches `await_human_approval`; `flowd_resume` continues it in a new trace linked by `resumed_from`, runs the steps after the gate, and leaves the suspended trace unchanged.
+- `flowd_resume` takes an opaque `<flow>/<execution_id>/<suspension_id>` token, looks it up under the runtime's trace directory (`flowd_set_trace_dir`), and resumes it once; a second resume fails with `R159`.
+- `flowd_register_tool` and `flowd_register_model` refuse a signature that does not match the IR with `R153` (a `NULL` signature skips the check); the Python binding derives one from each method, and the TypeScript binding takes a `signatures` option.
 - `flowd_register_provider` routes model calls to a provider adapter; the gateway applies the tool's `retry` clause and caches repeated requests in memory.
-- `flowd_set_budget` sets token, cost and elapsed-time limits for a run, checked at each model call (`R161` past a limit); `flowd_cancel` stops a run at the next binding (`R160`).
+- `flowd_set_budget` (`Runtime.set_budget` in Python) sets token, cost and model-time limits for a run; the model call that goes past one stops the run with `R161`, which `try/else` does not catch.
+- `flowd_cancel` stops a run at the next binding (`R160`).
 - `flowd_set_redactor` passes tool inputs and outputs and the flow's input and output through a host callback before they are written to a trace.
 - `anthropic_adapter` (`flowd/src/adapters/anthropic.h`) serves model ids that start with `claude-` through the Messages API.
 - `load_ir` in the Python binding returns an abstract class with one method per tool; `Runtime` runs the flow with an instance of it.
@@ -29,10 +36,12 @@
 - `anthropic_provider` (`flowd.contrib.anthropic`, extra `anthropic`) serves every `model` tool with Claude; the output schema comes from the tool's declared type, and token counts go into the trace.
 - `idempotent` (`flowd.serve`) wraps a tool; a repeated call with the same key returns the first result without calling it again.
 - `Pending` (`flowd.serve`) parks a suspension token in a `Store` and resumes it from another process; `MemoryStore` and `FileStore` implement `Store`.
-- `mcp_server` (`flowd.contrib.mcp`, extra `mcp`) serves each flow as one MCP tool; the schemas come from the flow's types, and `readOnlyHint` is false for a flow that can reach a `mutation`.
+- `mcp_server` (`flowd.contrib.mcp`, extra `mcp`, which needs `mcp` 2.1 or newer) serves each flow as one MCP tool; the schemas come from the flow's types, and `readOnlyHint` is false for a flow that can reach a `mutation`.
 - `flow_trace`, `flow_replay` and `flow_resume` are MCP tools that read a recorded run, re-execute it, and resume a suspended one.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
+- `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
+- `flowd._flowd` is built once per checkout: each Python build removes the other build's file, and the test suite refuses to start with two.
 - The TypeScript binding covers running, resuming, replay, reading traces, redactors, the Claude provider and the serving helpers; `src/index.ts` is the export list. It has no MCP server.
 - `flowd-codegen` prints a typed TypeScript contract from an IR: an interface per type, a `<Name>Tools` interface and a `<Name>` class.
 - TypeScript tools are synchronous; a tool that returns a `Promise` fails with `FlowdError`.
@@ -43,3 +52,6 @@
 
 - Manual pages for the two commands, the C API, the language, the IR and the trace format are under `doc/`.
 - `doc/guides/troubleshooting.md` covers build, compile and run errors.
+- `doc/guides/` also holds the building, using and reproducibility guides; the README says what Flow is for and what it will not do.
+- `examples/README.md` walks through three programs, ending with a loan decision that uses a lookup, a model call and a mutation.
+- `CONTRIBUTING.md` says how to build, test and send a change; `SECURITY.md` says how to report a problem privately.
