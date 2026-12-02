@@ -45,6 +45,10 @@
 - The TypeScript binding covers running, resuming, replay, reading traces, redactors, the Claude provider and the serving helpers; `src/index.ts` is the export list. It has no MCP server.
 - `flowd-codegen` prints a typed TypeScript contract from an IR: an interface per type, a `<Name>Tools` interface and a `<Name>` class.
 - TypeScript tools are synchronous; a tool that returns a `Promise` fails with `FlowdError`.
+- `pwngh-flow` is the Python binding's distribution on PyPI (the import stays `flowd`), with `cp312-abi3` wheels for Linux x86_64 and macOS arm64 and a source distribution that compiles the runtime's C sources.
+- The Linux wheel is a manylinux wheel with OpenSSL's libcrypto inside; the macOS wheel loads Homebrew's `openssl@3` and `curl`. The release notes name the oldest glibc and macOS each wheel runs on.
+- `flow-<version>-<os>-<arch>.tar.gz` holds `flowc`, `flowd`, `libflowd.a`, `flowd.h` and the man pages; a release attaches one for Linux x86_64 and one for macOS arm64.
+- `flowd-<version>.tgz`, attached to a release, is the TypeScript binding packed for npm; it installs outside a checkout with `FLOWD_PREFIX` and is not published to npm.
 - `vscode-flow` adds syntax highlighting for `.flow` files and a `flowc` problem matcher; `install.sh --errors` writes a compile task into a workspace.
 - `web/` is a playground that compiles and runs Flow in the browser with WebAssembly builds of `flowc` and `flowd`; tools are stubs, as in `flowd run`.
 
@@ -54,4 +58,5 @@
 - `doc/guides/troubleshooting.md` covers build, compile and run errors.
 - `doc/guides/` also holds the building, using and reproducibility guides; the README says what Flow is for and what it will not do.
 - `examples/README.md` walks through three programs, ending with a loan decision that uses a lookup, a model call and a mutation.
+- `doc/guides/releasing.md` says how a tag becomes a GitHub release and a PyPI upload.
 - `CONTRIBUTING.md` says how to build, test and send a change; `SECURITY.md` says how to report a problem privately.

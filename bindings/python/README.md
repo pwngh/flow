@@ -329,8 +329,9 @@ python -c "import flowd"
 ```
 
 The wheels cover Linux x86_64 (manylinux) and macOS arm64, for CPython 3.12
-and newer. The Linux wheel carries libcurl and OpenSSL. The macOS wheel loads
-Homebrew's, so run `brew install openssl@3 curl` first. Elsewhere pip builds
+and newer. The Linux wheel carries the OpenSSL library it needs. The macOS
+wheel loads Homebrew's OpenSSL and curl, so run `brew install openssl@3 curl`
+first. Elsewhere pip builds
 the source distribution, which needs a C compiler and the libcurl and OpenSSL
 development files.
 

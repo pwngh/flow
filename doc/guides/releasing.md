@@ -64,7 +64,7 @@ gh release edit v0.1.0 --title "v0.1.0 - <summary>"
 |------|----------|
 | `flow-0.1.0-linux-x86_64.tar.gz` | `bin/flowc`, `bin/flowd`, `lib/libflowd.a`, `include/flowd.h`, `share/man`, `LICENSE` |
 | `flow-0.1.0-macos-arm64.tar.gz` | the same, built on macOS |
-| `pwngh_flow-0.1.0-cp312-abi3-manylinux_*_x86_64.whl` | the Python binding for CPython 3.12 and newer on Linux, with libcurl and OpenSSL inside |
+| `pwngh_flow-0.1.0-cp312-abi3-manylinux_*_x86_64.whl` | the Python binding for CPython 3.12 and newer on Linux, with OpenSSL's libcrypto inside |
 | `pwngh_flow-0.1.0-cp312-abi3-macosx_*_arm64.whl` | the Python binding for CPython 3.12 and newer on macOS |
 | `pwngh_flow-0.1.0.tar.gz` | the Python source distribution, with the runtime's C sources |
 | `flowd-0.1.0.tgz` | `npm pack` of the TypeScript binding |
@@ -102,10 +102,11 @@ later step failed, release the fix as a new version.
 
 ## What the files need
 
-- `flowd`, the macOS wheel and the TypeScript addon load libcurl and
-  OpenSSL's libcrypto at run time. On Debian and Ubuntu install `libcurl4`
-  and `libssl3`. On macOS install Homebrew's `openssl@3` and `curl`. The
-  Linux wheel carries its own copies.
+- `flowd` and the macOS wheel load libcurl and OpenSSL's libcrypto at run
+  time, and the TypeScript addon is linked against both when it is
+  installed. On Debian and Ubuntu install `libcurl4` and `libssl3`. On
+  macOS install Homebrew's `openssl@3` and `curl`. The Linux wheel carries
+  its own libcrypto and does not load libcurl.
 - The Linux files are built on `ubuntu-latest`. The release notes name its
   glibc; an older glibc may not run the tarball. The wheel's tag names the
   oldest glibc it runs on.
