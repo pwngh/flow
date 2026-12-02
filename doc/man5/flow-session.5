@@ -77,9 +77,10 @@ it does not know.
 .fi
 .RE
 .PP
-One request (method, path, allowed headers, body) or one response (status,
-allowed headers, the assembled answer, whether the stream completed, usage,
-timings), after redaction.
+One request (method, path, allowed headers, and the body as JSON) or one
+response (status, allowed headers, the answer assembled from its stream with
+usage as the provider reported it, whether all bytes arrived, whether they
+held a whole answer, timings), after redaction.
 .BR Authorization ,
 .B x-api-key
 and cookies are never stored.

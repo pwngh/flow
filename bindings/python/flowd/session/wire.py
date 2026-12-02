@@ -8,7 +8,8 @@ copies in a bounded buffer and drops what does not fit.
 Each message is one line of canonical JSON (RFC 8785, so it holds no raw
 newline) followed by ``size`` bytes of payload:
 
-    {"type": "hello", "source": "gateway", "version": 1, "size": 0}
+    {"type": "hello", "source": "gateway", "version": 1,
+     "upstream": "https://api.anthropic.com", "size": 0}
     {"type": "event", "source": "gateway", "session": "<agent session id>",
      "file": "<12 hex>", "n": 3, "event_hmac": "<hex>", "chain_hmac": "<hex>",
      "body_size": 120, "size": 310}  + payload
