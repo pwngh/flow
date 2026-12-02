@@ -1,0 +1,8 @@
+runs replayed        3
+runs changed         0
+runs output changed  0
+runs failed          0
+runs skipped         1
+
+skipped runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa4  status is 'suspended', not 'complete'

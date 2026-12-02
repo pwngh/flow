@@ -1,0 +1,37 @@
+# onboarding.flow — a loan decision that uses three effect levels.
+#
+# Every tool declares what it may do, and the runtime treats each level
+# differently when it records and replays a run:
+#   fetch_credit      deterministic  a lookup with no side effects
+#   assess_risk       model          an LLM judgment, recorded with its model id
+#   notify_applicant  mutation       a side effect; replay never calls it again
+#
+# The flow's own logic (binding the steps, field access) runs in the engine.
+# The tools are the host's job. `flowd run` stubs them, so this runs as is:
+#
+#   flowc onboarding.flow -o onboarding.ir.json
+#   flowd run onboarding.ir.json \
+#     --input '{"id":"cust_42","email":"alice@example.com","amount":15000}'
+#
+# Real hosts for this same flow live in ../bindings/python/examples and
+# ../bindings/typescript/examples.
+
+type Applicant     = { id: string, email: string, amount: int }
+type CreditReport  = { score: int, history_years: int }
+type RiskDecision  = { approve: bool, band: string, rationale: string }
+
+tool fetch_credit(id: string) -> CreditReport
+  effect deterministic
+
+tool assess_risk(report: CreditReport, amount: int) -> RiskDecision
+  effect model("claude-underwriter-v1")
+
+tool notify_applicant(email: string, band: string) -> bool
+  effect mutation
+
+flow onboard(Applicant) -> RiskDecision {
+  report   = fetch_credit(it.id)
+  decision = assess_risk(report, it.amount)
+  sent     = notify_applicant(it.email, decision.band)
+  decision
+}
