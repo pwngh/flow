@@ -396,6 +396,32 @@ class Runtime:
         self._keepalive.append(cb)
         _lib.flowd_set_redactor(self._rt, cb, _ffi.NULL)
 
+    # -- budget -------------------------------------------------------
+
+    def set_budget(self, *, tokens=None, cost_cents=None, elapsed_ms=None):
+        """Limit what each run on this Runtime may spend on model calls.
+
+        ``tokens`` caps tokens_in plus tokens_out, ``cost_cents`` the cost, and
+        ``elapsed_ms`` the time spent in model calls, each summed over one run,
+        resume or replay. ``None`` or 0 means no limit. When a model call
+        pushes a total past its limit, the run stops at that call and raises
+        ``FlowdError`` with code ``R161``; no later step runs and try/else
+        does not catch it. The trace keeps that call's usage.
+
+        Usage is counted from providers that report it
+        (``register_provider`` with ``invoke_with_metrics``). A model method on
+        the implementation class reports none. Calling this again replaces the
+        limits; with no arguments it removes them.
+        """
+        self._check_open()
+        for name, value in (("tokens", tokens), ("cost_cents", cost_cents),
+                            ("elapsed_ms", elapsed_ms)):
+            if value is not None and (isinstance(value, bool) or value < 0):
+                raise ValueError(f"{name} must be a non-negative number")
+        _lib.flowd_set_budget(
+            self._rt, int(tokens or 0), float(cost_cents or 0.0), int(elapsed_ms or 0)
+        )
+
     # -- providers ----------------------------------------------------
 
     def register_provider(self, adapter):
