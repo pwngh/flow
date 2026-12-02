@@ -32,7 +32,7 @@
   #input.invalid { border-color:var(--err); }
   #intype b { color:var(--accent); font-weight:400; }
   main { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:12px 16px; }
-  @media (max-width:760px) { main { grid-template-columns:1fr; } }
+  @media (max-width:760px) { main { grid-template-columns:minmax(0, 1fr); } }   /* a column never outgrows the screen */
   /* Syntax-highlighting editor: a colored <pre> (#hl) sits exactly under a
    * transparent-text <textarea> (#src). The textarea stays the real input —
    * caret, selection, undo all native — and the two layers MUST share an
@@ -58,8 +58,8 @@
   .t-str { color:var(--ok); }     .t-num { color:var(--warn); }
   .t-com { color:var(--mut); font-style:italic; }
   .col { display:flex; flex-direction:column; gap:12px; }
-  .ed-h { display:flex; align-items:center; gap:8px; font:12px/1 ui-monospace, monospace; color:var(--mut); padding:0 2px 1px; }
-  .ed-tools { margin-left:auto; display:flex; gap:6px; align-items:center; }
+  .ed-h { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font:12px/1 ui-monospace, monospace; color:var(--mut); padding:0 2px 1px; }
+  .ed-tools { margin-left:auto; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
   .ed-tools select, .tb { font:11px/1 ui-monospace, monospace; padding:4px 7px; border:1px solid var(--line);
                           border-radius:6px; background:var(--panel); color:var(--mut); cursor:pointer; }
   .tb:hover, .ed-tools select:hover { color:var(--fg); }
