@@ -16,7 +16,8 @@ proxy sent), JSON Lines:
 - ``{"t": "end", "count", "complete", "exit", "counts"}``: ``counts`` has one
   entry per method and per kind of message, everything else included.
 
-MCP request IDs cannot be joined to a model's ``tool_use`` IDs reliably, so
+The recorder (``flow recorder``) hands each proxy run's messages to
+``ProxyRecord``. MCP request IDs cannot be joined to a model's ``tool_use`` IDs reliably, so
 this record is never merged into a session and never used by the release
 gate. Values matching known credential shapes are redacted before writing.
 """
@@ -26,17 +27,12 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import socket
-import socketserver
-import stat
 import time
 from collections import Counter
-
 from pathlib import Path
 
 from ..redactors import secret_redactor
 from ..session.home import ensure_dir, flow_home
-from .stdio import socket_path
 
 PROTOCOL = "2025-11-25"
 HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
@@ -161,98 +157,3 @@ class ProxyRecord:
 def _key(request_id):
     return json.dumps(request_id)
 
-
-def _read_message(rfile):
-    """One recorder-socket message (``flowd.session.wire``), or None at the end."""
-    line = rfile.readline()
-    if not line.endswith(b"\n"):
-        return None
-    header = json.loads(line)
-    size = header.get("size")
-    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-        raise ValueError("message has no valid size")
-    payload = rfile.read(size) if size else b""
-    if len(payload) != size:
-        return None
-    return header, payload
-
-
-class _Handler(socketserver.StreamRequestHandler):
-    """Takes the messages whose source is the proxy; the M1 recorder will
-    hand those to ProxyRecord the same way."""
-
-    def handle(self):
-        record = None
-        seal = None
-        try:
-            while (message := _read_message(self.rfile)) is not None:
-                header, payload = message
-                if header.get("source") != "proxy":
-                    continue
-                kind = header.get("type")
-                if kind == "hello" and record is None:
-                    record = ProxyRecord(header, self.server.home)
-                elif kind == "event" and record is not None:
-                    try:
-                        record.message(header, payload)
-                    except (AttributeError, TypeError, ValueError):
-                        record.counts["unparsed"] += 1  # malformed fields
-                elif kind == "seal":
-                    seal = header
-                    break
-        except ValueError:
-            pass  # a broken message ends the connection; the record says so
-        finally:
-            if record is not None:
-                record.close(seal)
-
-
-def _clear_stale_socket(path: str) -> None:
-    """Remove a socket left by a recorder that is gone; refuse anything else."""
-    try:
-        mode = os.lstat(path).st_mode
-    except FileNotFoundError:
-        return
-    if not stat.S_ISSOCK(mode):
-        raise FileExistsError(f"{path} exists and is not a socket")
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        probe.connect(path)
-    except ConnectionRefusedError:
-        os.unlink(path)
-        return
-    finally:
-        probe.close()
-    raise FileExistsError(f"a recorder already listens on {path}")
-
-
-class RecordServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-
-    def __init__(self, path: str, home: str | None = None):
-        self.home = home or str(flow_home())
-        ensure_dir(Path(os.path.dirname(path) or "."))
-        _clear_stale_socket(path)
-        old = os.umask(0o177)
-        try:
-            super().__init__(path, _Handler)
-        finally:
-            os.umask(old)
-
-
-def main() -> int:
-    os.umask(0o077)
-    path = socket_path()
-    with RecordServer(path) as server:
-        print(f"flowd.proxy.record: listening on {path}", flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            os.unlink(path)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
