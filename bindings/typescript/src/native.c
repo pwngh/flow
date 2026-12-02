@@ -401,6 +401,24 @@ static napi_value n_replay(napi_env env, napi_callback_info info) {
     return res;
 }
 
+/* lastExecutionId(rt) -> string | null */
+static napi_value n_last_execution_id(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value a[1];
+    napi_get_cb_info(env, info, &argc, a, NULL, NULL);
+    rt_wrap_t *w = unwrap(env, a[0]);
+    if (!w || w->destroyed) return throw_err(env, "lastExecutionId: bad runtime");
+    char *id = flowd_last_execution_id(w->rt);
+    napi_value out;
+    if (id) {
+        out = cstr(env, id);
+        free(id);
+    } else {
+        napi_get_null(env, &out);
+    }
+    return out;
+}
+
 /* destroy(rt) -> void */
 static napi_value n_destroy(napi_env env, napi_callback_info info) {
     size_t argc = 1;
@@ -580,6 +598,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"run", n_run},
         {"resume", n_resume},
         {"replay", n_replay},
+        {"lastExecutionId", n_last_execution_id},
         {"destroy", n_destroy},
     };
     for (size_t i = 0; i < sizeof fns / sizeof fns[0]; i++) {

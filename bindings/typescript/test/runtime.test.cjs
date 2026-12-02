@@ -32,6 +32,28 @@ test("run() with a scalar input computes each tier", () => {
   rt.close();
 });
 
+test("lastExecutionId names the record each call wrote", () => {
+  const td = tmp();
+  const rt = new Runtime(ir("triage"), { traceDir: td, tools: triageImpl() });
+  assert.equal(rt.lastExecutionId, null); // nothing has run yet
+  // A directory another writer left behind must not be mistaken for ours.
+  fs.mkdirSync(path.join(td, "triage", "exec_2099_01_01_ffffff"), { recursive: true });
+  rt.run(50);
+  const first = rt.lastExecutionId;
+  rt.run(750);
+  const second = rt.lastExecutionId;
+  assert.notEqual(first, second);
+  for (const id of [first, second]) {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(td, "triage", id, "manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.execution_id, id);
+  }
+  assert.throws(() => rt.run("seven"), FlowdError); // rejected before a trace opens
+  assert.equal(rt.lastExecutionId, null);
+  rt.close();
+});
+
 test("model callback receives named args; output is parsed", () => {
   const seen = [];
   const rt = new Runtime(ir("triage"), { traceDir: tmp(), tools: triageImpl(seen) });

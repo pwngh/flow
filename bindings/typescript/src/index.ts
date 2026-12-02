@@ -80,6 +80,7 @@ interface Native {
     rt: unknown, flow: string, originalTraceDir: string, newTraceDir: string,
     newModelId: string | null,
   ): RunResult;
+  lastExecutionId(rt: unknown): string | null;
   destroy(rt: unknown): void;
 }
 
@@ -400,6 +401,17 @@ export class Runtime {
       opts?.model ?? null,
     );
     return this.finish(r);
+  }
+
+  /**
+   * The execution id of the record the most recent `run`, `resume` or
+   * `replay` wrote, or null if that call wrote no trace. The record is
+   * `<traceDir>/<flow>/<executionId>`. A suspended or failed run reports its
+   * record too; a resume reports the new one.
+   */
+  get lastExecutionId(): string | null {
+    this.checkOpen();
+    return native().lastExecutionId(this.handle);
   }
 
   private soleFlow(): string {
