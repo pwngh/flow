@@ -1,0 +1,171 @@
+.TH FLOW-SESSION 5 "December 2026" "" "Flow Manual"
+.SH NAME
+flow-session \- the file Flow writes for one recorded agent session
+.SH DESCRIPTION
+A session file holds what one agent session sent to its model API and what
+came back, as Flow's gateway saw it.  One file is one agent session (for
+Claude Code, one value of the
+.B x-claude-code-session-id
+header).  The reader derives chains and their eligibility from the events.
+.PP
+Recorded sessions are not Flow programs.  This format is separate from
+.BR flow-trace (5),
+which authored flows keep.
+.SH LOCATION
+.RS
+.nf
+$FLOW_HOME/sessions/<yyyy>/<mm>/<dd>/<agent session key>-<12 hex>.jsonl
+.fi
+.RE
+.PP
+.B FLOW_HOME
+defaults to
+.IR ~/.flow .
+The folders are mode 0700 and the file 0600.  The agent session key is the
+session header's value when it is 1 to 64 characters of
+.BR A-Z ,
+.BR a-z ,
+.BR 0-9 ,
+.BR . ,
+.B _
+or
+.BR - ;
+otherwise it is
+.B h
+followed by the first 32 hex digits of its SHA-256.
+.SH ENCODING
+JSON Lines in UTF-8.  Every line is one object in RFC 8785 canonical form
+(sorted keys, no spaces) followed by a newline.  The field
+.B t
+names the record type.  The first line is the header and the last line of a
+finished session is the seal.
+.SH RECORDS
+.SS header
+.RS
+.nf
+{"t": "header", "format": "flow-session", "version": 1,
+ "agent": {"name": "claude-code", "session_id": "..."},
+ "api": "anthropic-messages",
+ "upstream": "https://api.anthropic.com",
+ "data": "synthetic",
+ "redaction": {"policy": "...", "version": 1},
+ "chain_rule_version": 1,
+ "recorder_version": "0.1.0",
+ "started_at": "2026-12-02T00:00:00Z"}
+.fi
+.RE
+.PP
+.B upstream
+is an origin only.
+.B data
+is
+.B synthetic
+or
+.BR real .
+A reader refuses a
+.B format
+or
+.B version
+it does not know.
+.SS event
+.RS
+.nf
+{"t": "event", "n": 1, "event_hmac": "<64 hex>", "chain_hmac": "<64 hex>",
+ "kind": "request", "prompt_id": "...", "request_class": "main",
+ "agent_id": "...", "content": {...}, "redacted": [...],
+ "content_sha256": "<64 hex>"}
+.fi
+.RE
+.PP
+One request (method, path, allowed headers, body) or one response (status,
+allowed headers, the assembled answer, whether the stream completed, usage,
+timings), after redaction.
+.BR Authorization ,
+.B x-api-key
+and cookies are never stored.
+.B redacted
+lists what redaction changed.
+.B content_sha256
+is the SHA-256 of
+.BR content 's
+canonical form, so content changed after it was written is found.
+.SS gap
+.RS
+.nf
+{"t": "gap", ...}
+.fi
+.RE
+.PP
+Written by the recorder when it knows it lost events.  Any gap record
+disqualifies the session.
+.SS seal
+.RS
+.nf
+{"t": "seal", "count": 12, "last_hash": "<64 hex>"}
+.fi
+.RE
+.PP
+The gateway's own event count and final chain hash for the session, sent
+after 30 minutes without a request, on shutdown, and on
+.BR "flow agent off" .
+.SH HASH CHAIN
+The gateway numbers each event of a session from 1 and, when it sees the
+event and before it queues a copy for the recorder, computes
+.PP
+.RS
+.nf
+e_n = HMAC-SHA256(k, event bytes)
+h_n = HMAC-SHA256(k, h_(n-1) || n as 8 bytes, big-endian || e_n)
+h_0 = 32 zero bytes
+.fi
+.RE
+.PP
+.I k
+is the 32-byte install key in
+.I $FLOW_HOME/key
+(0600).  A keyed hash means a short body cannot be guessed from its hash.
+.B event_hmac
+is
+.I e_n
+and
+.B chain_hmac
+is
+.IR h_n ,
+both as lowercase hex.  An event the gateway could not queue still takes its
+number and advances the chain, so the loss shows.
+.SH VALIDITY
+A reader recomputes
+.I h_1
+to
+.I h_count
+from the stored
+.B n
+and
+.B event_hmac
+values.  The session is
+.TP
+.B sealed
+when the file ends with a seal, holds every event from 1 to
+.B count
+in order, each stored
+.B chain_hmac
+matches,
+.I h_count
+equals
+.BR last_hash ,
+every
+.B content_sha256
+matches, and there is no gap record.
+.TP
+.B incomplete
+when there is no seal yet.  A last line cut off mid-write is ignored.
+.TP
+.B invalid
+when anything else fails: a missing or reordered event, a lost final event,
+a gap record, changed content, a line after the seal.  An invalid session
+is disqualified for good, even if later writes succeed.
+.SH WRITING
+The writer appends, hands each record to the operating system as one write,
+and syncs the file to disk after the seal.
+.SH SEE ALSO
+.BR flow-trace (5)
