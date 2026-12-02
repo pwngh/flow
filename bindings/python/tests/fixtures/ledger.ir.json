@@ -1,0 +1,160 @@
+{
+  "ir_version": "1.0",
+  "compiled_at": "2026-12-02T00:30:46Z",
+  "source_file": "bindings/python/tests/fixtures/ledger.flow",
+  "types": [
+    {
+      "name": "Receipt",
+      "kind": "record",
+      "fields": [
+        {"name": "balance", "type": "int"},
+        {"name": "memo", "type": "string"}
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_balance",
+      "input": [
+        {"name": "account", "type": "string"}
+      ],
+      "output": "int",
+      "effect": {
+        "level": "deterministic"
+      }
+    },
+    {
+      "name": "post_entry",
+      "input": [
+        {"name": "account", "type": "string"},
+        {"name": "amount", "type": "int"}
+      ],
+      "output": "int",
+      "effect": {
+        "level": "mutation"
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "balance",
+      "params": [
+        {"name": "account", "type": "string", "implicit": false}
+      ],
+      "output": "int",
+      "bindings": [],
+      "return": {
+        "kind": "call",
+        "tool": "read_balance",
+        "args": [
+          {
+            "field": "account",
+            "value": {
+              "kind": "path",
+              "segments": ["account"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "post",
+      "params": [
+        {"name": "account", "type": "string", "implicit": false},
+        {"name": "amount", "type": "int", "implicit": false}
+      ],
+      "output": "int",
+      "bindings": [],
+      "return": {
+        "kind": "call",
+        "tool": "post_entry",
+        "args": [
+          {
+            "field": "account",
+            "value": {
+              "kind": "path",
+              "segments": ["account"]
+            }
+          },
+          {
+            "field": "amount",
+            "value": {
+              "kind": "path",
+              "segments": ["amount"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "transfer",
+      "params": [
+        {"name": "account", "type": "string", "implicit": false},
+        {"name": "amount", "type": "int", "implicit": false},
+        {"name": "memo", "type": "string", "implicit": false}
+      ],
+      "output": "Receipt",
+      "bindings": [
+        {
+          "name": "before",
+          "expr": {
+            "kind": "subflow_call",
+            "flow": "balance",
+            "args": [
+              {
+                "field": "account",
+                "value": {
+                  "kind": "path",
+                  "segments": ["account"]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "after",
+          "expr": {
+            "kind": "subflow_call",
+            "flow": "post",
+            "args": [
+              {
+                "field": "account",
+                "value": {
+                  "kind": "path",
+                  "segments": ["account"]
+                }
+              },
+              {
+                "field": "amount",
+                "value": {
+                  "kind": "path",
+                  "segments": ["amount"]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "return": {
+        "kind": "construct",
+        "type": "Receipt",
+        "fields": [
+          {
+            "name": "balance",
+            "value": {
+              "kind": "path",
+              "segments": ["after"]
+            }
+          },
+          {
+            "name": "memo",
+            "value": {
+              "kind": "path",
+              "segments": ["memo"]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

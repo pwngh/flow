@@ -1,0 +1,21 @@
+type Receipt = { balance: int, memo: string }
+
+tool read_balance(account: string) -> int
+  effect deterministic
+
+tool post_entry(account: string, amount: int) -> int
+  effect mutation
+
+flow balance(account: string) -> int {
+  read_balance(account)
+}
+
+flow post(account: string, amount: int) -> int {
+  post_entry(account, amount)
+}
+
+flow transfer(account: string, amount: int, memo: string) -> Receipt {
+  before = balance(account)
+  after  = post(account, amount)
+  Receipt { balance: after, memo: memo }
+}

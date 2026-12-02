@@ -16,6 +16,7 @@ dependencies = ["cffi >= 1.16"]
 [project.optional-dependencies]
 test = ["pytest >= 7"]
 anthropic = ["anthropic >= 0.40"]  # for flowd.contrib.anthropic
+mcp = ["mcp >= 2.0"]              # for flowd.contrib.mcp
 
 [tool.setuptools]
 packages = ["flowd", "flowd.contrib"]

@@ -174,6 +174,78 @@ def on_approval(token, decision):            # webhook, a different process: res
 suspended run (`webhook_resume.py`) — plus the operational model and its limits
 (it is not durable execution; see `examples/serving/README.md`).
 
+## Serve a flow to MCP clients
+
+`flowd.contrib.mcp` turns a Flow program into a Model Context Protocol server.
+Every flow becomes one tool, and nothing about the tool is written by hand: the
+input schema comes from the flow's declared input type, the output schema from
+its output type, and `readOnlyHint` from the effect levels of the tools the flow
+reaches. A flow that can reach a `mutation` is advertised as a write, including
+through a subflow. Every other flow is advertised as read-only.
+
+```sh
+pip install "flowd[mcp]"
+python -m flowd.contrib.mcp --host onboarding:OnboardImpl    # over stdio
+```
+
+or build the server yourself and mount it on any transport the SDK supports:
+
+```python
+from flowd import Runtime
+from flowd.contrib.mcp import mcp_server
+
+rt = Runtime(Host(), trace_dir="traces")
+server = mcp_server(rt)                # an mcp.server.Server
+```
+
+What a client sees for `onboarding.flow`, and what one call returns:
+
+```
+onboard       readOnlyHint=false   {id: string, email: string, amount: integer}
+              "Tools it calls: fetch_credit (deterministic),
+               assess_risk (model claude-underwriter-v1), notify_applicant (mutation)."
+flow_trace    readOnlyHint=true    the recorded inputs and output of every step
+flow_replay   readOnlyHint=true    re-execute a record; a mutation is never invoked again
+flow_resume   readOnlyHint=false   hand a decision to a suspended run
+
+onboard({"id": "cust_42", "email": "alice@example.com", "amount": 15000})
+-> {"status": "complete", "execution_id": "exec_2026_12_02_8c74f6",
+    "output": {"approve": true, "band": "LOW", "rationale": "..."}}
+```
+
+Each call is an ordinary Flow run, so it writes a trace, and the client can read
+that record back with the `execution_id`: `flow_trace` returns what each step
+received and produced, and `flow_replay` re-executes the run and reports which
+steps changed (pass `model` to re-run only the model steps against another
+model). A flow that suspends returns `{"status": "suspended", "token": ...}`;
+`flow_resume` hands it the decision.
+
+Details worth knowing:
+
+- **Argument shape.** A flow with named parameters takes one argument per
+  parameter. A flow with the implicit `it` takes the arguments as that record,
+  or a single `input` property when `it` is not a record.
+- **Errors.** A type error or a failed tool is a tool result with `isError`,
+  carrying the runtime's diagnostic; the server keeps serving. Only an unknown
+  tool name is a protocol error.
+- **Ids and tokens are checked.** An execution id names a directory, and the
+  runtime's suspension token is a file path. Both come back from the client,
+  so the client is given `flow/execution/id` in place of the path, and anything
+  that does not match the runtime's own formats is refused before it is used
+  to build a path.
+- **One call at a time.** `libflowd` is non-reentrant per handle; concurrent
+  calls are serialized, and the C runtime runs on a worker thread, off the
+  event loop. Use one server per `Runtime`, and keep host state that is bound
+  to a thread out of the tools.
+- **One trace directory per server.** The runtime does not report which record
+  a run wrote, so the server finds it by what appeared. If another process
+  writes to the same directory during a call, the result leaves `execution_id`
+  out rather than guess.
+- **Printing is safe.** Over stdio, a host that prints, at import or inside a
+  tool, goes to stderr and cannot corrupt the protocol stream.
+- **`--ir PATH` without a host** serves recorded runs only: `flow_trace` and
+  `flow_replay`, no flow tools.
+
 ## Install & test
 
 ```sh
@@ -217,6 +289,7 @@ flowd/
   redactors.py           secret_redactor (built-in trace redactor)
   serve.py               idempotent, Pending, Store/MemoryStore/FileStore (production helpers)
   contrib/anthropic.py   anthropic_provider (serve model() tools via Claude)
+  contrib/mcp.py         mcp_server, flow_tools (serve flows to MCP clients)
 examples/                onboarding.py — a runnable host
   serving/               request/response, worker, webhook — runnable references
 tests/                   pytest suite + compiled fixture IRs

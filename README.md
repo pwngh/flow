@@ -34,7 +34,7 @@ flowc/         # ISO C99 compiler frontend; ships `flowc` CLI and libflowc.a
 flowd/         # ISO C99 runtime against POSIX.1-2008; ships `flowd` CLI and libflowd.a
 examples/      # small, runnable .flow programs to learn from
 bindings/
-  python/      # Python binding to libflowd via cffi (working)
+  python/      # Python binding to libflowd via cffi (working); serves flows to MCP clients
   typescript/  # TypeScript binding to libflowd via N-API (working)
 vscode-flow/   # VS Code extension; grammar and syntax support for .flow files
 web/           # WebAssembly playground: compile + run Flow in the browser (see web/README.md)
