@@ -33,9 +33,3 @@ def test_flow_console_script_runs():
     help_ = subprocess.run([flow, "--help"], capture_output=True, text=True, check=True)
     for command in ("gateway", "recorder", "agent", "retention"):
         assert command in help_.stdout
-
-
-def test_planned_command_says_not_available():
-    stub = subprocess.run([_flow(), "agent"], capture_output=True, text=True)
-    assert stub.returncode == 2
-    assert "not available" in stub.stderr

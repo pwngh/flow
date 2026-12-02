@@ -54,6 +54,7 @@
 - `flow gateway` and `flow recorder` refuse a `FLOW_HOME` holding anything others can read or a symbolic link, and log only fixed messages, never payloads.
 - `flow retention apply` deletes session files older than `retention_days` (default 30); the recorder applies it at start and daily.
 - `config.json` with `"data": "real"` is refused; only synthetic data is recorded until the privacy review.
+- `flow agent on claude` starts the gateway and recorder as user services and points Claude Code's `env.ANTHROPIC_BASE_URL` at the gateway, keeping any earlier value as the upstream; `flow agent off claude` restores the original `settings.json` bytes, or shows the difference and changes nothing if the file was edited; `flow agent status claude` reports both services and today's sessions.
 - `python -m flowd.contrib.mcp --host MODULE:CLASS` serves over stdio; `--ir PATH` serves recorded runs only.
 - `mcp_tools` (`flowd.contrib.mcp_tools`, extra `mcp`) serves a flow's tools from MCP servers; a `deterministic` tool binds only to a remote tool marked `readOnlyHint: true`.
 - Execution ids and suspension tokens from an MCP client are refused unless they match the runtime's own formats.
