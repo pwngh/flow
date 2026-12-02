@@ -1,0 +1,11 @@
+runs replayed        1
+runs changed         1
+runs output changed  1
+runs failed          0
+runs skipped         0
+
+steps changed
+  adjudicate  n4  output  1 run
+
+changed runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa1  ->  tests/cli/work/eval-one/exec_1970_01_01_aaaaa1/adjudicate/exec_1970_01_01_abcdef  (output changed)

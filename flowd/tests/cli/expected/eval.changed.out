@@ -1,0 +1,16 @@
+runs replayed        3
+runs changed         2
+runs output changed  2
+runs failed          0
+runs skipped         2
+
+steps changed
+  adjudicate  n4  output  2 runs
+
+changed runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa1  ->  tests/cli/work/eval-v2/exec_1970_01_01_aaaaa1/adjudicate/exec_1970_01_01_abcdef  (output changed)
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa2  ->  tests/cli/work/eval-v2/exec_1970_01_01_aaaaa2/adjudicate/exec_1970_01_01_abcdef  (output changed)
+
+skipped runs
+  tests/cli/work/many/adjudicate/exec_1970_01_01_aaaaa4  status is 'suspended', not 'complete'
+  tests/cli/work/many/other/exec_1970_01_01_aaaaa5  flow 'other' is not in this IR

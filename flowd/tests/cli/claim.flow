@@ -1,0 +1,30 @@
+# claim.flow — fixture for the CLI tests (trace, rerun, eval).
+#
+# One tool of each effect level that leaves a step in the trace: a
+# deterministic lookup, a model call, and a mutation. The result is
+# computed after the last tool call. claim.ir.json is this file compiled
+# with flowc; regenerate it with:
+#
+#   flowc tests/cli/claim.flow -o tests/cli/claim.ir.json
+
+type Claim  = { id: string, amount: int }
+type Policy = { limit: int, active: bool }
+type Risk   = { score: int, flagged: bool }
+
+tool lookup_policy(id: string) -> Policy
+  effect deterministic
+
+tool risk_check(amount: int) -> Risk
+  effect model("risk-v1")
+
+tool record_decision(id: string, score: int) -> bool
+  effect mutation
+
+flow adjudicate(Claim) -> int {
+  policy = lookup_policy(it.id)
+  risk   = risk_check(it.amount)
+  saved  = record_decision(it.id, risk.score)
+  if it.amount > 1000 then 3
+  else if it.amount > 100 then 2
+  else 1
+}

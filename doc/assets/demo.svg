@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1037 356" role="img" aria-label="A terminal: hello.flow is compiled and run and prints 42, then a recorded decision is replayed on another model and the diff lists the two steps that changed">
+<rect width="1037" height="356" rx="10" fill="#0d1117"/>
+<circle cx="22" cy="20" r="6" fill="#ff5f56"/><circle cx="42" cy="20" r="6" fill="#ffbd2e"/><circle cx="62" cy="20" r="6" fill="#27c93f"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" xml:space="preserve">
+<text x="24" y="62" fill="#e6edf3">$ flowc examples/hello.flow -o hello.ir.json</text>
+<text x="24" y="84" fill="#e6edf3">$ flowd run hello.ir.json --input 16</text>
+<text x="24" y="106" fill="#9aa3ad">flowd: running flow 'hello'  (input: 16)</text>
+<text x="24" y="128" fill="#9aa3ad">flowd: trace written under traces/hello/</text>
+<text x="24" y="150" fill="#7ee787">42</text>
+<text x="24" y="194" fill="#6e7681"># a recorded decision, run again on another model (Python binding)</text>
+<text x="24" y="216" fill="#e6edf3">&gt;&gt;&gt; rt.replay(original, "replays", model="risk-v2")</text>
+<text x="24" y="238" fill="#7ee787">99</text>
+<text x="24" y="260" fill="#e6edf3">&gt;&gt;&gt; print(diff_traces(original, replayed).summary())</text>
+<text x="24" y="282" fill="#9aa3ad">2 node(s) changed; output changed</text>
+<text x="24" y="304" fill="#9aa3ad">  n1 (model_call): output {'flagged': False, 'score': 10} -&gt; {'flagged': True, 'score': 99}; model risk-v1 -&gt; risk-v2</text>
+<text x="24" y="326" fill="#9aa3ad">  n2 (output): output 10 -&gt; 99</text>
+</g>
+</svg>
