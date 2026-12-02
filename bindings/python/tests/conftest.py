@@ -18,6 +18,15 @@ sys.path.insert(0, str(PKG_ROOT))
 
 
 def pytest_configure(config):
+    # Two built extensions in the package directory mean Python may import a
+    # stale one. Stop here, before any test runs against the wrong build.
+    from flowd._native_files import check_single
+
+    try:
+        check_single(PKG_ROOT / "flowd")
+    except RuntimeError as exc:
+        raise pytest.UsageError(str(exc)) from None
+
     try:
         import flowd._flowd  # noqa: F401
     except Exception:
