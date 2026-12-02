@@ -86,6 +86,7 @@
 - The playground shows each run's token usage and an estimated cost from a sample price table, summed before one half-even rounding by `@pwngh/money` 0.3.0 (`web/vendor/money.js`, pinned by SHA-256 in `web/vendor/PIN`).
 - The playground opens `flow-session(5)` files and a synthetic HR, Jira and Slack sample: it checks the seal and shows each chain's status, model turns and tool calls (`web/lib/session.js`, checked against Python on `conformance/sessions/hr-assistant.expected.json`).
 - The playground's session viewer labels each tool call `read`, `change` or `unknown` with its source, using Python's `label_rules.json` and checked against `conformance/labels/` (`web/lib/labels.js`).
+- The playground previews the release check's report for a synthetic check, filled from `flow check`'s own template (`web/lib/report.js`, checked against `conformance/report/sample.md`).
 
 ### Documentation
 

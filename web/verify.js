@@ -257,5 +257,20 @@ function check(label, got, want) {
     check(`labels ${f}: ${set.cases.length} cases match`, wrong.join(', '), '');
   }
 
+  /* The release check report preview (web/lib/report.js) fills the template
+   * report.py fills and gives, for the synthetic sample, exactly the Markdown
+   * Python wrote to conformance/report/sample.md. */
+  const Report = require('./lib/report.js');
+  const reportTemplate = fs.readFileSync(path.join(ROOT, 'bindings/python/flowd/check/report_template.md'), 'utf8');
+  const reportSample = JSON.parse(fs.readFileSync(path.join(ROOT, 'conformance/report/sample.json'), 'utf8'));
+  const verdict = Report.decide(Report.bySession(reportSample), reportSample);
+  check('report preview: the sample renders as Python renders it',
+        Report.renderMarkdown(reportTemplate, verdict, reportSample) ===
+          fs.readFileSync(path.join(ROOT, 'conformance/report/sample.md'), 'utf8'), true);
+  /* Python's format(x, 'g'), on values that catch rounding and exponent slips. */
+  for (const [x, want] of [["123456.5", "123456"], ["123457.5", "123458"], ["1234567.5", "1.23457e+06"], ["0.0001", "0.0001"], ["1e-05", "1e-05"], ["99.95", "99.95"], ["1.248075e-308", "1.24807e-308"], ["5e-324", "4.94066e-324"]])
+    check(`report preview: format(${x}, 'g')`, Report.pyG(Number(x)), want);
+  check('report preview: the sample verdict', verdict.verdict + ' ' + verdict.reason, 'failed regressions_above_threshold');
+
   process.exit(fails ? 1 : 0);
 })();

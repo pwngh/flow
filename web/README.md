@@ -99,6 +99,15 @@ shared cases in `conformance/labels/`. A label is for reading only: it never
 grants permission and never decides the release gate. Labels a person
 accepted live on their machine, so the page does not have them.
 
+## Release check preview
+
+"Preview the sample report" shows the report `flow check` writes, for a
+synthetic check of 200 sessions: three sets of three replays, counts and
+reason codes only. `web/lib/report.js` ports Python's verdict and report, and
+the build reads the template from `bindings/python/flowd/check/report_template.md`,
+the file `report.py` fills. `verify.js` checks the sample renders exactly as
+Python rendered it in `conformance/report/sample.md`.
+
 ## How it's built
 
 Two WebAssembly modules, because flowc and flowd each define their own
