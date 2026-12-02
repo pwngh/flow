@@ -10,3 +10,6 @@ sessions.js
 
 # Playwright for browser_check.mjs (installed by CI, not committed)
 node_modules/
+
+# Screenshot written by layout_check.mjs in CI
+phone-375.png

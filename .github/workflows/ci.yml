@@ -209,6 +209,16 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.65.1
           npx playwright install --with-deps chromium
           node browser_check.mjs
+      - name: The playground fits a phone screen (375 px, no sideways scroll)
+        working-directory: web
+        run: node layout_check.mjs phone-375.png
+      - name: Keep the phone screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playground-phone-375
+          path: web/phone-375.png
+          if-no-files-found: ignore
 
   bindings:
     name: bindings (python + typescript)
