@@ -47,7 +47,7 @@ async function ask(call, types) {
   if (j.stop_reason === 'max_tokens') throw new Error(`${call.name}: the answer was cut off`);
   const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
   JSON.parse(text);                                   /* throws if the model did not answer in JSON */
-  return text;
+  return { text, usage: j.usage };
 }
 
 const flowc = await require(path.join(ROOT, 'web/flowc.js'))();
@@ -71,7 +71,7 @@ for (const [name, ex] of Object.entries(examples)) {
 
   /* The page's live-mode loop: run, answer the model calls the run asked for,
    * run again with those answers, until a run asks for nothing new. */
-  const answers = new Map();                          /* tool|args -> answer text */
+  const answers = new Map(), usages = new Map();      /* tool|args -> answer text, usage */
   let used, pending;
   try {
     for (let pass = 0; pass < 8; pass++) {
@@ -92,7 +92,10 @@ for (const [name, ex] of Object.entries(examples)) {
           throw new Error('Flow rejected the run: ' + flowd.ccall('flow_run_error', 'string', [], []));
         break;
       }
-      for (const [k, call] of pending) answers.set(k, await ask(call, irObj.types || []));
+      for (const [k, call] of pending) {
+        const a = await ask(call, irObj.types || []);
+        answers.set(k, a.text); usages.set(k, a.usage);
+      }
     }
     if (pending.size) throw new Error('model calls did not settle in 8 runs');
   } catch (e) {
@@ -103,6 +106,7 @@ for (const [name, ex] of Object.entries(examples)) {
   const calls = [...used].map(([k, { t, argsJson }]) => ({
     tool: t.name, model_id: (t.effect || {}).model || '', output_type: t.output,
     args: JSON.parse(argsJson || '{}'), output: JSON.parse(answers.get(k)),
+    ...(usages.get(k) ? { usage: usages.get(k) } : {}),
   }));
   const rec = validate({ format: 'flow-playground-recording', version: 1, source: 'model',
                          model: MODEL, recorded_at: today, calls }, name);

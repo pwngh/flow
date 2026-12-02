@@ -244,7 +244,7 @@
       <div id="tools" class="tools"><div class="tool-empty">compile to populate</div></div></div>
   </div>
   <div class="col">
-    <div class="card"><h2>output<span id="ocount" class="count"></span></h2><div id="out" class="mono" aria-live="polite">&mdash;</div><div id="recnote" class="tool-note rec-note"></div></div>
+    <div class="card"><h2>output<span id="ocount" class="count"></span></h2><div id="out" class="mono" aria-live="polite">&mdash;</div><div id="recnote" class="tool-note rec-note"></div><div id="costnote" class="tool-note rec-note"></div></div>
     <div class="card"><h2>trace<button id="dltrace" class="copy" type="button" title="download this run as JSON — source, input, output, and the full provenance trace">&darr; json</button></h2><div id="trace"><div class="trace-row"><span class="k">run a flow to record a trace</span></div></div></div>
     <div class="card"><h2>IR &middot; flowc<span class="th-note"> &middot; compiled representation</span><button id="ircopy" class="copy" type="button">copy</button></h2><pre id="ir">&mdash;</pre></div>
     <div class="card"><h2>runs<span class="th-note"> &middot; history &amp; drift</span></h2>
@@ -275,6 +275,8 @@
 <script src="examples.js"></script>
 <script src="lib/model.js"></script>
 <script src="lib/recorded.js"></script>
+<script src="lib/cost.js"></script>
+<script type="module">import * as money from './vendor/money.js'; window.FlowMoney = money; dispatchEvent(new Event('flowmoney'));</script>
 <script>
 const $ = id => document.getElementById(id);
 
@@ -285,6 +287,8 @@ const TEMPLATES = EXAMPLES;
  * key, a model() call whose tool, model id, output type and arguments match a
  * recording gets that answer, labeled, instead of the type default. */
 const RECORDED = FlowRecorded.recordedIndex(EXAMPLES);
+let servedUsage = new Map();                         /* answer key -> { model, usage }, once per answer this run used */
+let lastCostCalls = [];
 let servedRecorded = null;                           /* 'tool: label' lines during a run; null outside runAll (replay keeps the cards) */
 const SAMPLE = TEMPLATES.triage.src;
 const WS_KEY = 'flow.playground.v1';
@@ -602,7 +606,7 @@ let replayMode = false;                            /* trace panel is showing a r
  * (model, tool, args); realPending collects this pass's uncached model calls
  * (see the resolve-then-rerun loop in run()). */
 let apiKey = '', curModel = 'claude-haiku-4-5';
-let irTools = {}, irTypes = [], modelCache = {}, realPending = [];
+let irTools = {}, irTypes = [], modelCache = {}, modelUsage = {}, realPending = [];
 /* Run history + drift: each clean run is snapshotted (input, output, per-node
  * outputs); pin one as the baseline to diff later runs against it. */
 let runs = [], baselineRun = -1;
@@ -877,7 +881,7 @@ function replayDiff() {
     return;
   }
   $('out').className = 'mono'; $('out').textContent = repOut;   /* output tracks the edited cards */
-  $('recnote').textContent = '';                     /* replay uses the cards, never recordings */
+  $('recnote').textContent = ''; $('costnote').textContent = ''; lastCostCalls = [];   /* replay uses the cards, never recordings */
   renderReplayDiff(baseExec, execDir('/rep', flow), models[0].name);
 }
 function renderReplayDiff(baseExec, repExec, modelName) {
@@ -1036,7 +1040,8 @@ function flash(btn, label) {
 function loadTemplate(name) {
   const t = TEMPLATES[name]; if (!t) return;
   $('src').value = t.src; $('input').value = t.input; paintEditor();
-  toolImpls = {}; toolValid = {}; toolDirty = {}; renderedSig = ''; modelCache = {};   /* fresh cards + model cache for the new flow */
+  toolImpls = {}; toolValid = {}; toolDirty = {}; renderedSig = ''; modelCache = {}; modelUsage = {};   /* fresh cards + model cache for the new flow */
+  $('recnote').textContent = ''; $('costnote').textContent = ''; lastCostCalls = [];   /* and no notes from the last flow's run */
   runs = []; baselineRun = -1; renderHistory();                       /* a different flow: drop old runs */
   compileOnly(); saveWS();                                            /* show it; user clicks Run to execute */
 }
@@ -1097,6 +1102,7 @@ async function fetchModelOutput(p) {
   if (!r.ok) throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
   const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
   if (!text) throw new Error('model returned no content');
+  modelUsage[p.key] = { model: body.model, usage: j.usage };   /* integer usage, for the cost line */
   return text;
 }
 
@@ -1207,6 +1213,25 @@ function compileOnly() {
   $('trace').innerHTML = '<div class="trace-row"><span class="k">click compile &amp; run</span></div>';
 }
 
+/* The cost line under the output: token counts and an estimate from the sample
+ * price table (web/lib/cost.js, arithmetic by web/vendor/money.js). Empty when
+ * no model answer was used. */
+function costLine(calls) {
+  lastCostCalls = calls;
+  if (!calls.length) return '';
+  const totals = Object.entries(FlowCost.usageTotals(calls));
+  const usage = totals.length
+    ? 'Usage: ' + totals.map(([k, n]) => k + ' ' + n.toLocaleString('en-US')).join(', ') + '. '
+    : '';
+  if (!window.FlowMoney) return usage + 'Estimated cost: loading.';          /* refreshed when money.js loads */
+  const T = FlowCost.SAMPLE_PRICES, c = FlowCost.estimateCost(calls, T, FlowMoney);
+  if (!c.known) return usage + 'Estimated cost unknown: ' + c.reason + '.';
+  return usage + 'Estimated cost ' + c.text + ', at ' + T.note + ' (' + T.version + '), rounded once.';
+}
+addEventListener('flowmoney', () => {                /* the module script loads after this one */
+  if (lastCostCalls.length && $('costnote').textContent) $('costnote').textContent = costLine(lastCostCalls);
+});
+
 function runAll() {
   const c = compileAndRender();
   if (!c) return;
@@ -1228,9 +1253,10 @@ function runAll() {
 
   rmrf(flowd.FS, '/trace');                       /* one run's trace at a time */
   pendingToken = null;
-  servedRecorded = new Set();
+  servedRecorded = new Set(); servedUsage = new Map();
   const out = callOwned(flowd, 'flow_run_hosted', [ir, $('input').value, '/trace']);
   $('recnote').textContent = [...servedRecorded].map(l => l + '. Add a key to call the model.').join('\n');
+  $('costnote').textContent = costLine([...servedUsage.values()]);
   servedRecorded = null;
   if (out === null) {
     const token = flowd.ccall('flow_suspension_token', 'string', [], []);
@@ -1283,13 +1309,16 @@ Promise.all([createFlowc(), createFlowd()]).then(([c, d]) => {
       /* key by everything that shapes the answer — model, tool, its model id and
        * output type, and the args — so a type/model change isn't served a stale value. */
       const key = curModel + '|' + name + '|' + (t.model || '') + '|' + (t.output || '') + '|' + (argsJson || '');
-      if (key in modelCache && modelCache[key] !== null) return modelCache[key];   /* a null is a failed fetch, not an answer */
+      if (key in modelCache && modelCache[key] !== null) {        /* a null is a failed fetch, not an answer */
+        servedUsage.set('live|' + key, modelUsage[key] || {});
+        return modelCache[key];
+      }
       realPending.push({ key, name, args: argsJson, output: t.output });
       return null;                                             /* stub this pass; run() resolves it */
     }
     if (servedRecorded && !apiKey && t && t.level === 'model') {   /* keyless run: a matching recording */
       const rec = FlowRecorded.recordedAnswer(RECORDED, name, t.model, t.output, argsJson);
-      if (rec) { servedRecorded.add(name + ': ' + rec.label); return rec.output; }
+      if (rec) { servedRecorded.add(name + ': ' + rec.label); if (rec.cost || !rec.synthetic) servedUsage.set('rec|' + rec.key, rec.cost || {}); return rec.output; }
     }
     return card;
   };

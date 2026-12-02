@@ -70,6 +70,7 @@
 - The playground's examples menu is built from `examples/` by `web/build.sh`; each example runs on the `--input` in its header comment.
 - On the paths CI exercises, the playground sends an API key only to `api.anthropic.com` and writes it to no browser storage or URL (`web/check_keys.js`, `web/browser_check.mjs`).
 - Without a key, the playground answers a `model()` call from `examples/recorded/<example>.json` when the tool, model id, output type and arguments match, and labels the answer recorded or synthetic; `scripts/record_examples.mjs` records real answers with a maintainer's key.
+- The playground shows each run's token usage and an estimated cost from a sample price table, summed before one half-even rounding by `@pwngh/money` 0.3.0 (`web/vendor/money.js`, pinned by SHA-256 in `web/vendor/PIN`).
 
 ### Documentation
 

@@ -60,6 +60,20 @@ It sends the request the page sends in live mode (`web/lib/model.js`), one
 per `model()` call, and rewrites the files. A model change needs a new
 recording. `verify.js` checks every recording is used by its example.
 
+## Estimated cost
+
+Each model answer the run used carries the token counts the API reported (a
+recording keeps them too). Under the output, the page shows the counts and an
+estimated cost: every category's tokens times its price, summed over every
+call, then divided and rounded once, half-even. A call without usage, or a
+category without a price, makes the cost unknown, never zero.
+
+The arithmetic is `@pwngh/money` 0.3.0, vendored as `web/vendor/money.js`
+(built from commit `5c7d680`; `web/vendor/PIN` holds its SHA-256). The prices
+are `SAMPLE_PRICES` in `web/lib/cost.js`: made-up numbers that show the
+arithmetic, not Anthropic's prices. `verify.js` checks the file against its
+pin, runs money's own `selfTest()`, and checks the rounding.
+
 ## How it's built
 
 Two WebAssembly modules, because flowc and flowd each define their own

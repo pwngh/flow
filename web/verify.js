@@ -188,5 +188,33 @@ function check(label, got, want) {
         /^gate2\/exec_\w+_resumed\/\w+$/.test(d.ccall('flow_suspension_token', 'string', [], [])), true);
   globalThis.flowdServeTool = undefined;
 
+  /* Money (web/vendor/money.js, @pwngh/money 0.3.0 vendored with its hash in
+   * web/vendor/PIN): the file matches its pin, its embedded vectors pass, and the
+   * cost line sums every call before it rounds once. */
+  const crypto = require('crypto');
+  const vendored = fs.readFileSync(path.join(__dirname, 'vendor/money.js'));
+  const pin = (fs.readFileSync(path.join(__dirname, 'vendor/PIN'), 'utf8').match(/^sha256: (\w+)$/m) || [])[1];
+  check('vendor/money.js matches its PIN', crypto.createHash('sha256').update(vendored).digest('hex'), pin);
+  const money = await import(require('url').pathToFileURL(path.join(__dirname, 'vendor/money.js')).href);
+  check('money selfTest() is empty', JSON.stringify(money.selfTest()), '[]');
+  const { estimateCost } = require('./lib/cost.js');
+  const table = { currency: 'USD', per_tokens: 1000000, models: { m: { input_tokens: 100, output_tokens: 500 } } };
+  const call = n => ({ model: 'm', usage: { input_tokens: n, output_tokens: 0 } });
+  check('two 0.4 cent calls cost 1 cent: summed, then rounded once',
+        String(estimateCost([call(4000), call(4000)], table, money).minor), '1');
+  check('a 0.5 cent tie rounds half-even to 0', String(estimateCost([call(5000)], table, money).minor), '0');
+  check('a 1.5 cent tie rounds half-even to 2', String(estimateCost([call(15000)], table, money).minor), '2');
+  check('the cost reads as money', estimateCost([call(123450000)], table, money).text, '123.45 USD');
+  check('a category without a price makes the cost unknown',
+        estimateCost([{ model: 'm', usage: { input_tokens: 1, cache_read_input_tokens: 5 } }], table, money).known, false);
+  check('a call without usage makes the cost unknown', estimateCost([{ model: 'm' }], table, money).known, false);
+  check('usage with no integer count makes the cost unknown',
+        estimateCost([{ model: 'm', usage: { service_tier: 'standard' } }], table, money).known, false);
+  check('zero usage on an unpriced model is a known zero',
+        String(estimateCost([{ model: 'x', usage: { input_tokens: 0 } }], table, money).minor), '0');
+  check('a reported zero is a known cost', String(estimateCost([{ model: 'm', usage: { input_tokens: 0 } }], table, money).minor), '0');
+  check('a model without prices makes the cost unknown',
+        estimateCost([{ model: 'x', usage: { input_tokens: 1 } }], table, money).known, false);
+
   process.exit(fails ? 1 : 0);
 })();

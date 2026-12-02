@@ -12,7 +12,8 @@
  *     "source": "model" | "synthetic",
  *     "model": "<model id>" (model only), "recorded_at": "YYYY-MM-DD" (model only),
  *     "note": "<optional>",
- *     "calls": [ { "tool", "model_id", "output_type", "args": {..}, "output": <json> } ] }
+ *     "calls": [ { "tool", "model_id", "output_type", "args": {..}, "output": <json>,
+ *                  "usage": {..} (optional: the API's integer token counts) } ] }
  */
 (function (root) {
   /* JSON with sorted keys, so argument order never decides a match. */
@@ -53,7 +54,8 @@
         : 'recorded answer from ' + rec.model + ', ' + rec.recorded_at;
       for (const c of rec.calls) {
         const key = keyOf(c.tool, c.model_id, c.output_type, c.args);
-        const entry = { key, output: JSON.stringify(c.output), label, synthetic: rec.source === 'synthetic' };
+        const entry = { key, output: JSON.stringify(c.output), label, synthetic: rec.source === 'synthetic',
+                        cost: c.usage ? { model: rec.model, usage: c.usage } : null };
         const had = index[key];
         if (had && (had.output !== entry.output || had.label !== label))
           throw new Error(`examples/recorded/${name}.json: ${c.tool} is recorded twice with different answers`);
