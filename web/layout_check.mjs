@@ -1,9 +1,10 @@
 /* web/layout_check.mjs — the playground fits a phone screen.
  *
  * Serves web/ on 127.0.0.1, opens it in headless Chromium at 375 px wide (a
- * phone), and fails if the page scrolls sideways: on load, after a run, and
- * with the session sample open. Prints what sticks out. Run after web/build.sh,
- * with Playwright installed as for browser_check.mjs:
+ * phone), and fails if the page scrolls sideways: on load, after a run, with
+ * the session sample open, and with the report preview open. Prints what
+ * sticks out. Run after web/build.sh, with Playwright installed as for
+ * browser_check.mjs:
  *
  *   node web/layout_check.mjs [screenshot.png]
  */
@@ -51,6 +52,9 @@ try {
   await page.click('#sessSample');
   await page.waitForSelector('.s-chain');
   await check('with the session sample open');
+  await page.click('#repSample');
+  await page.waitForSelector('.rep table');
+  await check('with the report preview open');
   if (process.argv[2]) {
     await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({ path: process.argv[2] });

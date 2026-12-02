@@ -147,6 +147,10 @@
   .s-turn { margin:6px 0 6px 12px; font:12px/1.5 ui-monospace, monospace; overflow-wrap:anywhere; white-space:pre-wrap; }
   .s-call { margin-left:12px; color:var(--mut); }
   .s-label { color:var(--accent); }
+  .rep { font:12px/1.5 ui-monospace, monospace; overflow-x:auto; }
+  .rep h3 { font-size:13px; margin:8px 0; }
+  .rep table { border-collapse:collapse; margin:8px 0; }
+  .rep th, .rep td { border:1px solid var(--line); padding:3px 6px; text-align:left; }
   .s-ok { color:var(--ok); } .s-bad { color:var(--err); }
   .rec-note:empty { display:none; }
   .tool-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap;
@@ -270,6 +274,11 @@
     <input id="sessFile" type="file" accept=".jsonl,application/x-ndjson,text/plain" hidden>
   </h2>
     <div id="sessView"><div class="tool-empty">open the synthetic sample, or a session file Flow recorded</div></div></div>
+  <div class="card"><h2>release check<span class="th-note"> &middot; a preview of the report <code>flow check</code> writes</span>
+    <span class="sp"></span>
+    <button id="repSample" class="tb" type="button" title="the report for a synthetic check of 200 sessions">preview the sample report</button>
+  </h2>
+    <div id="repView" class="rep"><div class="tool-empty">the report for a synthetic check: three sets of three replays, counts and reason codes only</div></div></div>
 </section>
 
 <div id="codeModal" class="modal" hidden>
@@ -296,6 +305,7 @@
 <script src="sessions.js"></script>
 <script src="lib/session.js"></script>
 <script src="lib/labels.js"></script>
+<script src="lib/report.js"></script>
 <script src="lib/model.js"></script>
 <script src="lib/recorded.js"></script>
 <script src="lib/cost.js"></script>
@@ -1318,6 +1328,15 @@ $('sessSample').addEventListener('click', () => {
   showSession(Promise.resolve(smp.text), smp.key_hex, 'sample');
 });
 $('sessOpen').addEventListener('click', () => $('sessFile').click());
+/* The release check report for a synthetic sample (web/lib/report.js fills the
+ * template flowd/check/report.py fills). */
+$('repSample').addEventListener('click', () => {
+  try {
+    const v = FlowReport.decide(FlowReport.bySession(REPORT_SAMPLE), REPORT_SAMPLE);
+    $('repView').innerHTML = FlowReport.markdownToHtml(FlowReport.renderMarkdown(REPORT_TEMPLATE, v, REPORT_SAMPLE)) +
+      '<div class="tool-note">synthetic sessions; the real report comes from <code>flow check</code> on your recorded sessions</div>';
+  } catch (e) { $('repView').innerHTML = '<div class="diag-msg">' + esc(e.message) + '</div>'; }
+});
 $('sessFile').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0];
   if (f) showSession(f.text(), null, 'file');

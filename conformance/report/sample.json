@@ -1,0 +1,17 @@
+{
+  "about": "A synthetic release check for the playground's report preview. Each group is that many sessions with these statuses in the three replay sets. sample.md is what flowd.check renders for it; web/lib/report.js must render the same.",
+  "sha": "0123456789abcdef0123456789abcdef01234567",
+  "model": "claude-candidate-sample",
+  "eligible": 200,
+  "capped": false,
+  "tools_called": 0,
+  "groups": [
+    {"sessions": 165, "current A": "stable", "current B": "stable", "candidate": "stable"},
+    {"sessions": 10, "current A": "stable", "current B": "stable", "candidate": "mixed"},
+    {"sessions": 2, "current A": "stable", "current B": "stable", "candidate": "diverged"},
+    {"sessions": 2, "current A": "stable", "current B": "mixed", "candidate": "stable"},
+    {"sessions": 11, "current A": "mixed", "current B": "mixed", "candidate": "mixed"},
+    {"sessions": 6, "current A": "diverged", "current B": "diverged", "candidate": "diverged"},
+    {"sessions": 2, "current A": "stable", "current B": "stable", "candidate": "stopped"}
+  ]
+}
