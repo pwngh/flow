@@ -7,8 +7,9 @@ are welcome.
 
 ```sh
 ./build.sh                                   # flowc, then flowd, with their tests
-cd bindings/python && ./install.sh && pip install -e ".[test,mcp]" && pytest
-cd bindings/typescript && npm install && npm test
+python3 -m venv ~/.venvs/flow && . ~/.venvs/flow/bin/activate
+(cd bindings/python && pip install -e ".[test,mcp]" && pytest)
+(cd bindings/typescript && npm install && npm test)
 ```
 
 [doc/guides/building.md](doc/guides/building.md) lists the toolchain and
@@ -42,4 +43,4 @@ Keep a pull request to one change. Say how you checked it.
 
 ## Reporting a security problem
 
-See [SECURITY.md](SECURITY.md). Please do not open a public issue for one.
+See [SECURITY.md](SECURITY.md). Please do not describe one in a public issue.

@@ -3,7 +3,9 @@
 ## Reporting a problem
 
 Report it privately through GitHub: on the repository page, open **Security**,
-then **Report a vulnerability**. Please do not open a public issue.
+then **Report a vulnerability**. If that button is missing, open an issue that
+only asks for a private contact. Please do not put the details in a public
+issue.
 
 Include the commit you tested, what you did, and what happened. A small
 `.flow` file, IR file or trace that shows the problem helps most.
