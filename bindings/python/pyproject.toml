@@ -35,3 +35,4 @@ include = ["flowd", "flowd.*"]
 
 [tool.setuptools.package-data]
 "flowd.session" = ["label_rules.json"]
+"flowd.check" = ["report_template.md"]
