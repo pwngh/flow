@@ -11,16 +11,16 @@ import sys
 
 from . import __version__
 
-# Commands that later slices fill in. Each prints a plain message and exits 2
-# until then.
-_PLANNED = {
-    "agent": "Turn recording on or off for an agent (on, off, status).",
-}
+def _agent(args: argparse.Namespace) -> int:
+    from .agents import claude
 
-
-def _not_available(args: argparse.Namespace) -> int:
-    print(f"flow {args.command}: not available in this version", file=sys.stderr)
-    return 2
+    try:
+        out = {"on": claude.on, "off": claude.off, "status": claude.status}[args.action]()
+    except claude.AgentError as exc:
+        print(f"flow agent {args.action}: {exc}", file=sys.stderr)
+        return 1
+    print(out)
+    return 0
 
 
 def _gateway(args: argparse.Namespace) -> int:
@@ -80,9 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
                                                   "(retention_days in config.json, default 30)")
     apply.set_defaults(func=_retention)
 
-    for name, summary in _PLANNED.items():
-        sub = commands.add_parser(name, help=summary, description=summary)
-        sub.set_defaults(func=_not_available)
+    summary = "Turn recording on or off for an agent, or show its state."
+    agent = commands.add_parser("agent", help=summary, description=summary)
+    agent.add_argument("action", choices=("on", "off", "status"))
+    agent.add_argument("agent", choices=("claude",), help="the agent (only claude for now)")
+    agent.set_defaults(func=_agent)
     return parser
 
 
