@@ -44,16 +44,34 @@ def _proxy(server, command, env, **kw):
 
 @pytest.fixture
 def recorder(short_dir):
-    from flowd.proxy.record import RecordServer
+    """The real recorder (``flow recorder``), listening in this process."""
+    import asyncio
+
+    from flowd.session.recorder import serve
 
     home = short_dir / "home"
     home.mkdir()
-    sock = home / "recorder.sock"
-    server = RecordServer(str(sock), str(home))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield home, sock
-    server.shutdown()
-    server.server_close()
+    loop = asyncio.new_event_loop()
+    started = threading.Event()
+    box = {}
+
+    async def main():
+        ready = asyncio.Event()
+        box["task"] = asyncio.ensure_future(serve(home, bytes(range(32)), ready))
+        await ready.wait()
+        started.set()
+        try:
+            await box["task"]
+        except asyncio.CancelledError:
+            pass
+
+    thread = threading.Thread(target=lambda: loop.run_until_complete(main()), daemon=True)
+    thread.start()
+    assert started.wait(10)
+    yield home, home / "recorder.sock"
+    loop.call_soon_threadsafe(box["task"].cancel)
+    thread.join(10)
+    loop.close()
 
 
 def _records(home, timeout=10):
