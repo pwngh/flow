@@ -3157,6 +3157,10 @@ run_or_replay(flowd_runtime *rt, size_t flow_idx,
     }
     const flow_t *flow = flowd_flow_at(rt, flow_idx);
 
+    /* The id is set again below once this call opens its trace. */
+    free(rt->last_execution_id);
+    rt->last_execution_id = NULL;
+
     Arena *run_arena = arena_create(0);
     if (run_arena == NULL) {
         exec_err(diag, "R155", NULL, "arena_create failed");
@@ -3231,6 +3235,10 @@ run_or_replay(flowd_runtime *rt, size_t flow_idx,
                                0, diag, resume ? "resumed" : NULL);
         free(ir_canonical);
         if (tw) {
+            /* Tell the host which record this call writes. Set here,
+             * not at seal, so failed and suspended runs report it too. */
+            const char *eid = trace_writer_execution_id(tw);
+            rt->last_execution_id = eid ? strdup(eid) : NULL;
             /* Auto-wire the host-installed redactor.
              * Hosts that want per-run control over redaction skip
              * flowd_set_redactor and call trace_writer_set_redactor

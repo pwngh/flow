@@ -1143,6 +1143,7 @@ flowd_runtime_destroy(flowd_runtime *rt)
     if (!rt) return;
     if (rt->ir_root) cJSON_Delete(rt->ir_root);
     if (rt->gateway) gateway_destroy(rt->gateway);  /* free heap'd cache responses before the arena goes */
+    free(rt->last_execution_id);
     Arena *a = rt->arena;
     arena_destroy(a);
 }

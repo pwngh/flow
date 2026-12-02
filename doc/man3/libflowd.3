@@ -52,6 +52,8 @@ char *flowd_resume(flowd_runtime *rt, const char *token,
                    const char *decision_json,
                    char **suspension_token);
 
+char *flowd_last_execution_id(flowd_runtime *rt);
+
 char *flowd_last_error_json(flowd_runtime *rt);
 
 void flowd_destroy(flowd_runtime *rt);
@@ -236,6 +238,25 @@ to the suspended tool's declared output type.  For the built-in
 tool, this is the approval payload (approver, decision,
 rationale, timestamp, policy_ref).
 .RE
+.TP
+.B flowd_last_execution_id
+Return the execution id of the trace written by the most recent
+.BR flowd_run ,
+.BR flowd_run_named ,
+.B flowd_resume
+or
+.B flowd_replay
+on this handle (caller frees).  The id is the last component of the
+trace directory,
+.IR trace_dir / flow / execution_id .
+The id is set as soon as the call opens its trace, so a run that
+suspended, failed or was cancelled reports its record too.  A resume
+reports the new resumed record and a replay the new replay record.
+Returns NULL when the most recent call wrote no trace: none has been
+made yet, it was given no trace directory, or it failed before the
+trace was opened.  The value is per-handle and reading it does not
+clear it.  Use it to find the record of a run; do not diff the trace
+directory, which other writers may share.
 .TP
 .B flowd_last_error_json
 Return the most recent error as a JSON object (caller frees).

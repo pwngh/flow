@@ -504,6 +504,7 @@ fail:
 }
 
 const char *trace_writer_dir         (const trace_writer_t *w) { return w ? w->trace_dir    : NULL; }
+const char *trace_writer_execution_id(const trace_writer_t *w) { return w ? w->execution_id : NULL; }
 const char *trace_writer_last_node_id(const trace_writer_t *w) {
     return (w && w->n_nodes > 0) ? w->nodes[w->n_nodes - 1]->node_id : NULL;
 }

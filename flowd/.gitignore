@@ -27,3 +27,4 @@ config.mk
 # ../flowc/tests/fixtures. Build artifact; do not commit.
 tests/corpus/
 tests/diff/work/
+tests/api/test_execution_id

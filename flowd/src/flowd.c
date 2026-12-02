@@ -14,6 +14,7 @@
  *   - flowd_run / _run_named   execute a flow, writing a trace
  *   - flowd_resume             resume a suspended run from its token
  *   - flowd_replay             re-execute model nodes against a new model
+ *   - flowd_last_execution_id  name the record the last run wrote
  *   - flowd_last_error_json    read the last load/run error
  *   - flowd_destroy            tear down a runtime
  *
@@ -321,6 +322,17 @@ flowd_register_model(flowd_runtime *rt,
     return 0;
 }
 
+/* Forget the previous call's execution id. Every run entry point
+ * calls this first, so a call that fails before it opens a trace
+ * does not report the id of an earlier one. */
+static void
+clear_last_execution_id(flowd_runtime *rt)
+{
+    if (rt == NULL) return;
+    free(rt->last_execution_id);
+    rt->last_execution_id = NULL;
+}
+
 char *
 flowd_run(flowd_runtime *rt,
           const char    *input_json,
@@ -328,6 +340,7 @@ flowd_run(flowd_runtime *rt,
           char         **suspension_token)
 {
     if (suspension_token) *suspension_token = NULL;
+    clear_last_execution_id(rt);
 
     free(g_last_load_error_json);
     g_last_load_error_json = NULL;
@@ -369,6 +382,7 @@ flowd_replay(flowd_runtime *rt,
              const char    *new_trace_dir,
              const char    *new_model_id)
 {
+    clear_last_execution_id(rt);
     free(g_last_load_error_json);
     g_last_load_error_json = NULL;
 
@@ -429,6 +443,7 @@ flowd_run_named(flowd_runtime *rt,
                 char         **suspension_token)
 {
     if (suspension_token) *suspension_token = NULL;
+    clear_last_execution_id(rt);
     free(g_last_load_error_json);
     g_last_load_error_json = NULL;
 
@@ -491,6 +506,7 @@ flowd_resume(flowd_runtime *rt,
              char         **suspension_token)
 {
     if (suspension_token) *suspension_token = NULL;
+    clear_last_execution_id(rt);
     free(g_last_load_error_json);
     g_last_load_error_json = NULL;
 
@@ -560,6 +576,13 @@ flowd_resume(flowd_runtime *rt,
     }
     diag_destroy(diag);
     return out;
+}
+
+char *
+flowd_last_execution_id(flowd_runtime *rt)
+{
+    if (rt == NULL || rt->last_execution_id == NULL) return NULL;
+    return strdup(rt->last_execution_id);
 }
 
 char *
