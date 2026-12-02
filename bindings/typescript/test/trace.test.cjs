@@ -55,3 +55,17 @@ test("node lookup by id", () => {
 test("missing manifest throws", () => {
   assert.throws(() => openTrace(tmp()), /manifest/);
 });
+
+test("an argument shaped like a value reference reads back unchanged", () => {
+  // The writer stores tool arguments as plain JSON, never wrapped, so an
+  // argument {"hash": ...} is data, not a content address.
+  const root = tmp();
+  const rt = new Runtime(ir("lookup"), { traceDir: root, tools: { lookup: () => 7 } });
+  assert.equal(rt.run({ hash: "sha256:not-a-stored-value" }), 7);
+  rt.close();
+  const d = path.join(root, "lookup_ref");
+  const t = openTrace(path.join(d, fs.readdirSync(d).find((x) => x.startsWith("exec_"))));
+  const call = t.nodes.find((n) => n.nodeKind === "tool_call");
+  assert.deepEqual(call.invocations[0].inputs, { ref: { hash: "sha256:not-a-stored-value" } });
+  assert.deepEqual(t.input, { hash: "sha256:not-a-stored-value" });
+});

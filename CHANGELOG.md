@@ -32,6 +32,7 @@
 - `load_ir` in the Python binding returns an abstract class with one method per tool; `Runtime` runs the flow with an instance of it.
 - `Runtime.run` returns the output or a `Suspension`; `Runtime.resume` hands a decision to a suspended run.
 - `Runtime.replay` re-executes a recorded run (`model=` names another model); `diff_traces` reports the nodes that changed, and `open_trace` reads one trace.
+- `open_trace` and the TypeScript `openTrace` return tool arguments exactly as recorded; an argument such as `{"hash": ...}` is never read as a stored value.
 - `secret_redactor` replaces known credential shapes with `[REDACTED]` before a trace is written (`Runtime.set_redactor`).
 - `anthropic_provider` (`flowd.contrib.anthropic`, extra `anthropic`) serves every `model` tool with Claude; the output schema comes from the tool's declared type, and token counts go into the trace.
 - `idempotent` (`flowd.serve`) wraps a tool; a repeated call with the same key returns the first result without calling it again.

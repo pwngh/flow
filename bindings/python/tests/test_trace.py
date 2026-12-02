@@ -55,3 +55,20 @@ def test_node_lookup(tmp_path):
 def test_missing_manifest_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         open_trace(tmp_path)  # empty dir, no manifest.json
+
+
+def test_argument_shaped_like_a_value_reference_reads_back_unchanged(tmp_path):
+    # The writer stores tool arguments as plain JSON, never wrapped, so an
+    # argument {"hash": ...} is data, not a content address.
+    Lookup = load_ir(_ir("lookup"))
+
+    class Impl(Lookup):
+        def lookup(self, ref):
+            return 7
+
+    with Runtime(Impl(), trace_dir=str(tmp_path)) as rt:
+        assert rt.run({"hash": "sha256:not-a-stored-value"}) == 7
+    t = open_trace(glob.glob(str(tmp_path / "lookup_ref" / "exec_*"))[0])
+    call = next(n for n in t.nodes if n.node_kind == "tool_call")
+    assert call.invocations[0].inputs == {"ref": {"hash": "sha256:not-a-stored-value"}}
+    assert t.input == {"hash": "sha256:not-a-stored-value"}

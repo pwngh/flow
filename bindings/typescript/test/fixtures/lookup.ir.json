@@ -1,0 +1,49 @@
+{
+  "ir_version": "1.0",
+  "compiled_at": "2026-12-02T05:41:37Z",
+  "source_file": "bindings/python/tests/fixtures/lookup.flow",
+  "types": [
+    {
+      "name": "Ref",
+      "kind": "record",
+      "fields": [
+        {"name": "hash", "type": "string"}
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "lookup",
+      "input": [
+        {"name": "ref", "type": "Ref"}
+      ],
+      "output": "int",
+      "effect": {
+        "level": "deterministic"
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "lookup_ref",
+      "params": [
+        {"name": "it", "type": "Ref", "implicit": true}
+      ],
+      "output": "int",
+      "bindings": [],
+      "return": {
+        "kind": "call",
+        "tool": "lookup",
+        "args": [
+          {
+            "field": "ref",
+            "value": {
+              "kind": "path",
+              "segments": ["it"]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
