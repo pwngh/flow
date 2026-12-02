@@ -3,3 +3,6 @@ flowc.js
 flowc.wasm
 flowd.js
 flowd.wasm
+
+# Generated from examples/ by build.sh (gen_examples.js)
+examples.js

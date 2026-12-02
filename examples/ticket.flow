@@ -1,0 +1,17 @@
+# ticket.flow — one request in, one model answer out.
+#
+# The simplest model-backed flow: a support ticket goes to a model tool
+# that returns a typed answer, and the flow returns it as is. `flowd run`
+# stubs the model, so the answer is a default value of `Triage`.
+#
+#   flowc ticket.flow -o ticket.ir.json
+#   flowd run ticket.ir.json --input '"login keeps failing, please refund"'
+
+type Triage = { category: string, urgency: int, needs_human: bool }
+
+tool classify(text: string) -> Triage
+  effect model("triage-v1")
+
+flow ticket(string) -> Triage {
+  classify(it)
+}

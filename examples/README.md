@@ -1,6 +1,7 @@
 # Examples
 
-Three Flow programs, smallest first. Each file opens with comments that
+Flow programs, smallest first. The playground's examples menu is built from
+these files. Each file opens with comments that
 explain it. Build the tools once from the repo root, then run every command
 below from the repo root too.
 
@@ -97,6 +98,29 @@ TypeScript, in
 Each binding's README shows the next steps: serving the model step with
 Claude, replaying a recorded decision against another model, and diffing the
 two traces.
+
+## 4. ticket: one model answer
+
+[`ticket.flow`](ticket.flow) sends a support ticket to a model tool and
+returns its typed answer. With stubs the answer is empty.
+
+```sh
+flowc/flowc examples/ticket.flow -o /tmp/ticket.ir.json
+flowd/flowd run /tmp/ticket.ir.json --input '"login keeps failing, please refund"'
+```
+
+## 5. review: a human approval gate
+
+[`approval/review.flow`](approval/review.flow) drafts a reply with a model,
+then stops at `await_human_approval` until a person decides. `flowd run`
+prints a suspension token; a host resumes the run with the decision. Its
+token is random by design, so it lives in its own folder, outside the
+byte-identity check that runs every top-level example.
+
+```sh
+flowc/flowc examples/approval/review.flow -o /tmp/review.ir.json
+flowd/flowd run /tmp/review.ir.json --input '"how do I export my data?"'
+```
 
 ## More
 

@@ -1,0 +1,22 @@
+# review.flow — a model drafts a reply and a person approves it.
+#
+# `await_human_approval` pauses the run: `flowd run` stops with a
+# suspension token, and a host resumes the run with the person's decision.
+# Until then nothing after the gate happens.
+#
+#   flowc review.flow -o review.ir.json
+#   flowd run review.ir.json --input '"how do I export my data?"'
+
+type Draft = { text: string, risk: int }
+type Approval = { approver: string, ok: bool }
+
+tool draft_reply(question: string) -> Draft
+  effect model("support-v1")
+
+tool await_human_approval(prompt: string) -> Approval
+  effect mutation
+
+flow review(string) -> Approval {
+  draft = draft_reply(it)
+  await_human_approval(draft.text)
+}

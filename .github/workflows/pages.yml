@@ -40,10 +40,10 @@ jobs:
         run: web/build.sh
       - name: Smoke-test the build before publishing
         run: node web/verify.js
-      - name: Stage the runtime files (index + the two modules)
+      - name: Stage the runtime files (index, examples, the two modules)
         run: |
           mkdir -p _site
-          cp web/index.html \
+          cp web/index.html web/examples.js \
              web/flowc.js web/flowc.wasm \
              web/flowd.js web/flowd.wasm \
              _site/

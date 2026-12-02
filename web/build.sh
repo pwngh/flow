@@ -11,6 +11,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# The examples menu is generated from examples/*.flow into web/examples.js
+# (not committed), so the page runs the files the repository ships.
+node web/gen_examples.js
+
 command -v emcc >/dev/null 2>&1 || {
     echo "emcc not found. Install Emscripten (https://emscripten.org) and"
     echo "activate it (emsdk_env), then re-run web/build.sh."
