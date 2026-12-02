@@ -184,9 +184,9 @@ jobs:
             unzip -q dist/pwngh_flow-*.whl 'flowd/_flowd*.so' -d "$RUNNER_TEMP/wheel-arch"
             test "$(lipo -archs "$RUNNER_TEMP"/wheel-arch/flowd/_flowd*.so)" = arm64
           else
-            # PyPI takes only manylinux wheels. auditwheel copies libcurl,
-            # libcrypto and what they load into the wheel and tags it with
-            # the oldest glibc the result runs on.
+            # PyPI takes only manylinux wheels. auditwheel copies the shared
+            # libraries the extension loads (OpenSSL's libcrypto) into the
+            # wheel and tags it with the oldest glibc the result runs on.
             python -m pip install auditwheel patchelf
             python -m auditwheel repair --wheel-dir dist "$RUNNER_TEMP"/wheel/pwngh_flow-*.whl
           fi
@@ -370,9 +370,9 @@ jobs:
                   echo "- \`$n\`: the same for macOS on Apple silicon, built on $macos_sys. \`flowd\` needs Homebrew \`openssl@3\` and \`curl\`." ;;
                 pwngh_flow-*manylinux*.whl)
                   glibc=$(echo "$n" | sed -n 's/.*manylinux_\([0-9]*\)_\([0-9]*\)_x86_64.*/\1.\2/p')
-                  echo "- \`$n\`: the Python binding (\`pip install pwngh-flow\`, \`import flowd\`) for CPython 3.12 and newer on Linux x86_64 with glibc $glibc or newer. libcurl and OpenSSL are inside the wheel." ;;
+                  echo "- \`$n\`: the Python binding (\`pip install pwngh-flow\`, \`import flowd\`) for CPython 3.12 and newer on Linux x86_64 with glibc $glibc or newer. OpenSSL's libcrypto is inside the wheel." ;;
                 pwngh_flow-*macosx*.whl)
-                  macos=$(echo "$n" | sed -n 's/.*macosx_\([0-9]*\)_\([0-9]*\)_arm64.*/\1/p')
+                  macos=$(echo "$n" | sed -n 's/.*macosx_\([0-9]*\)_\([0-9]*\)_arm64.*/\1.\2/p')
                   echo "- \`$n\`: the Python binding for CPython 3.12 and newer on macOS $macos or newer, Apple silicon. It needs Homebrew \`openssl@3\` and \`curl\`." ;;
                 pwngh_flow-*.tar.gz)
                   echo "- \`$n\`: the Python binding's source. pip builds it where no wheel fits; that needs a C compiler and the libcurl and OpenSSL development files." ;;
