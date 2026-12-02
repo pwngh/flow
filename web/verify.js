@@ -226,7 +226,7 @@ function check(label, got, want) {
         fs.readFileSync(path.join(__dirname, 'sessions.js'), 'utf8') ===
           require('./gen_examples.js').generateSessions(), true);
   const exp = JSON.parse(fs.readFileSync(path.join(ROOT, 'conformance/sessions/hr-assistant.expected.json'), 'utf8'));
-  const sample = require('./sessions.js')['hr-assistant'];
+  const sample = require('./sessions.js').samples['hr-assistant'];
   check('the sample is sealed with the key the expected file names', sample.key_hex, exp.key_hex);
   const sess = await Session.readSession(sample.text, Session.fromHex(sample.key_hex));
   const der = Session.derive(sess);
@@ -240,6 +240,22 @@ function check(label, got, want) {
   const dropped = sample.text.split('\n').filter(l => !/"n":3,/.test(l) || !l.includes('"t":"event"')).join('\n');
   check('session sample: a lost interior event makes it invalid',
         (await Session.readSession(dropped, Session.fromHex(sample.key_hex))).status, 'invalid');
+
+  /* Tool labels (web/lib/labels.js) on the shared cases in conformance/labels/,
+   * with the rule file Python uses. */
+  const Labels = require('./lib/labels.js');
+  const rules = JSON.parse(fs.readFileSync(path.join(ROOT, 'bindings/python/flowd/session/label_rules.json'), 'utf8'));
+  const labelDir = path.join(ROOT, 'conformance/labels');
+  for (const f of fs.readdirSync(labelDir).filter(f => f.endsWith('.json')).sort()) {
+    const set = JSON.parse(fs.readFileSync(path.join(labelDir, f), 'utf8'));
+    check(`labels ${f}: written for these rules`, set.rules_version, rules.version);
+    let wrong = [];
+    for (const c of set.cases) {
+      const got = await Labels.labelTool(c.tool, rules, c.user, Session.canon);
+      if (got.label !== c.want.label || got.source !== c.want.source) wrong.push(c.tool.name);
+    }
+    check(`labels ${f}: ${set.cases.length} cases match`, wrong.join(', '), '');
+  }
 
   process.exit(fails ? 1 : 0);
 })();
