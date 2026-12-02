@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="doc/assets/mascot.svg" width="168" alt="Flow's otter, holding a strip of paper tape with a check mark on it">
+<img src="doc/assets/flow.png" width="340" alt="flow">
 
 # flow
 
