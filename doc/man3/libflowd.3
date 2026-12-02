@@ -171,13 +171,25 @@ passing NULL clears.
 .TP
 .B flowd_set_budget
 Set a per-run budget for subsequent runs on this runtime.  Each
-limit caps a run's cumulative total across all model calls; a limit
-of 0 means no limit for that dimension.  When a model call would
-exceed a limit it fails with
-.B R161
-and the run returns NULL.  Token and cost figures come from
-metrics-reporting provider adapters, and cached model calls are
-counted as well.  Usage resets at the start of each run.
+limit caps a run's total across all its model calls: tokens
+(tokens_in plus tokens_out), cost in cents, and the time spent in
+model calls.  A limit of 0 means no limit for that dimension.
+After each model call the runtime adds its usage to the run's
+totals.  When a total goes past its limit, the run stops at that
+call: the node fails with
+.BR R161 ,
+.B try/else
+does not catch it, no later step runs, and the run returns NULL.
+The error names the limit, the total and the cap.  The node keeps
+the usage it recorded, so the manifest's
+.B budget_summary
+counts what was spent.
+Token and cost figures come from provider adapters that report
+metrics; a model registered with
+.B flowd_register_model
+reports none.  Cached model calls count as well.  Usage resets at
+the start of each run, resume and replay.  Calling it again replaces
+the limits; all zeros removes them.
 .TP
 .B flowd_set_trace_dir
 Set the handle's trace directory: where
