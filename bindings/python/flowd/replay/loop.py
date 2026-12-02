@@ -50,6 +50,7 @@ class Outcome:
     calls: list[Call] = field(default_factory=list)
     model_calls: int = 0
     answer: dict | None = None  # the last answer
+    capped: bool = False  # stopped by a cap or a missing token count: the check is inconclusive
 
 
 def prepare(chain, *, model: str | None = None, system=None) -> dict:
@@ -83,7 +84,7 @@ def replay(chain, client, *, model: str | None = None, system=None, before_call=
         if before_call is not None:
             reason = before_call(request)
             if reason:
-                out.reason = reason
+                out.reason, out.capped = reason, True
                 break
         out.model_calls += 1
         try:
