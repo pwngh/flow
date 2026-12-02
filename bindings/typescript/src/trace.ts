@@ -11,6 +11,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+// Only invocation outputs are wrapped, always in exactly one of {inline} or
+// {hash}, so a one-key object here is a reference.
 function resolveValue(value: unknown, valuesDir: string): unknown {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const o = value as Record<string, unknown>;
@@ -67,14 +69,9 @@ function numKey(id: string): number {
 
 function parseNode(raw: any, valuesDir: string): Node {
   const invocations: Invocation[] = (raw.invocations ?? []).map((inv: any) => {
-    let inputs: Record<string, unknown> | null = inv.inputs ?? null;
-    if (inputs && typeof inputs === "object") {
-      inputs = Object.fromEntries(
-        Object.entries(inputs).map(([k, v]) => [k, resolveValue(v, valuesDir)]),
-      );
-    }
     return {
-      inputs,
+      // Inputs are stored as plain JSON, never as value references.
+      inputs: inv.inputs ?? null,
       output: "output" in inv ? resolveValue(inv.output, valuesDir) : null,
     };
   });

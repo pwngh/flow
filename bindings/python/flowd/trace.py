@@ -21,10 +21,9 @@ from typing import Any, Optional
 
 def _resolve(value: Any, values_dir: Path) -> Any:
     """Resolve a trace value reference: {"inline": v} | {"hash": "sha256:.."}."""
-    # Safe only because the trace writer wraps every value in exactly one of
-    # {inline} / {hash}: a one-key dict here is a reference, never a user value.
-    # If that wrapping ever loosens, a real {"hash": ..} payload would be
-    # misread as a content address.
+    # Only invocation outputs are wrapped, always in exactly one of
+    # {inline} / {hash}, so a one-key dict here is a reference. Inputs are
+    # stored as plain JSON and must never pass through this function.
     if isinstance(value, dict) and len(value) == 1:
         if "inline" in value:
             return value["inline"]
@@ -151,9 +150,7 @@ class Trace:
 def _parse_node(raw: dict, values_dir: Path) -> Node:
     invocations = []
     for inv in raw.get("invocations", []):
-        inputs = inv.get("inputs")
-        if isinstance(inputs, dict):
-            inputs = {k: _resolve(v, values_dir) for k, v in inputs.items()}
+        inputs = inv.get("inputs")  # plain JSON, never a value reference
         output = _resolve(inv["output"], values_dir) if "output" in inv else None
         invocations.append(Invocation(inputs=inputs, output=output))
     return Node(

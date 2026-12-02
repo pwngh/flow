@@ -1,0 +1,8 @@
+type Ref = { hash: string }
+
+tool lookup(ref: Ref) -> int
+  effect deterministic
+
+flow lookup_ref(Ref) -> int {
+  lookup(it)
+}
