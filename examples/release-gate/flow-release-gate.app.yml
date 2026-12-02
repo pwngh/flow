@@ -1,0 +1,15 @@
+# GitHub App manifest for the Flow release gate.
+# Create the app from it (see README.md, "1. The GitHub App"). The app only
+# posts the flow/release-gate check and reads the candidate at a pull
+# request's head commit. It has no webhook and receives no events.
+name: Flow release gate (your-org)   # app names are global: make it yours
+url: https://github.com/pwngh/flow
+description: Posts the flow/release-gate check from fixture-only replays of recorded agent sessions.
+public: false
+hook_attributes:
+  active: false
+default_events: []
+default_permissions:
+  checks: write
+  contents: read
+  pull_requests: read
