@@ -211,6 +211,7 @@ tests/api/test_resume_after_gate.o: tests/api/test_resume_after_gate.c src/flowd
 tests/api/test_resume_after_gate: tests/api/test_resume_after_gate.o libflowd.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/api/test_resume_after_gate.o libflowd.a $(LDLIBS)
 
+
 tests/api/test_cli_model.o: tests/api/test_cli_model.c tests/api/mock_server.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ tests/api/test_cli_model.c
 
