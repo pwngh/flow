@@ -4,6 +4,8 @@
 
 ### Added
 
+- The setup and prove skills configure repository checks for Claude Code and Codex. `flowd prove` runs the committed commands on a fresh checkout and seals their exit codes and output digests. `flowd verify` checks the receipt against the current commit. Both proof commands are included in the standalone Python runner.
+
 - `flowc` compiles a `.flow` file to a JSON IR (`-o <file>`, standard output by default); the same source gives the same bytes when `SOURCE_DATE_EPOCH` is set to the same value.
 - A `.flow` file declares record and sum types, tools and flows; `flow(5)` is the language reference and lists the pipeline stages.
 - `effect` is required on every tool and is one of `pure`, `deterministic`, `model("id")` or `mutation`; a tool without it is refused with `E198`.

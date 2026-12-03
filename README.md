@@ -2,29 +2,71 @@
 
 <img src="doc/assets/flow.png" width="340" alt="flow">
 
-**Agent workflows you can audit and replay.**
+**Proof receipts for agent-written pull requests.**
 
-Write the workflow as a small typed program. Flow records what every step<br>
-received and produced, and can run the same decision again on another model<br>
-without repeating a side effect.
+Run your repository’s verification commands against a Git commit.<br>
+Give the PR a sealed record of the commands, their exit codes and their output digests.
 
 [![ci](https://github.com/pwngh/flow/actions/workflows/ci.yml/badge.svg)](https://github.com/pwngh/flow/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![C99](https://img.shields.io/badge/C-99-555)
 ![runs on Linux and macOS](https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS-8a6846)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Commands](#commands) · [What it will not do](#what-it-will-not-do) · [Docs](#docs) · [Playground](https://pwngh.github.io/flow/)
+[Install the skills](#install-the-skills) · [Verify a commit](#verify-a-commit) · [Workflow runtime](#workflow-runtime) · [Docs](#docs)
 
 </div>
+
+## Install the skills
+
+```sh
+npx skills add pwngh/flow
+```
+
+Choose Claude Code or Codex (or both), install **flow-setup** and **flow-prove**, then run setup once in the project. The proof runner uses Git and Python 3.10+ from your machine. It ships inside the skill and needs no C build.
+
+| Host | Set up the project | Prove the current commit |
+|---|---|---|
+| Codex | `$flow-setup` | `$flow-prove` |
+| Claude Code, standalone skills | `/flow-setup` | `/flow-prove` |
+| Claude Code, Flow plugin | `/flow:setup` | `/flow:prove` |
+
+To use the namespaced commands from a Flow checkout, start Claude in the target project with `claude --plugin-dir /absolute/path/to/flow`.
+
+Setup inspects the project and asks which checks count as proof, whether missing proof should block a PR, and which reviewers the project uses. It writes the selected commands to `.flow/prove.json`, updates the Flow section in `AGENTS.md` and `CLAUDE.md`, and installs a terminal runner. Commit the policy and your changes before running prove. The merge preference is a project rule today. CI enforcement requires the planned receipt mode.
+
+## Verify a commit
+
+Run the prove skill or invoke the terminal runner printed by setup:
+
+```sh
+~/.flow/bin/flowd prove
+~/.flow/bin/flowd verify /path/to/receipt.json
+```
+
+The default install is under `~/.flow`. If you use `FLOW_HOME`, use the path setup reports. The native `flowd` from this source tree also accepts both commands. From a source checkout you can run `python3 -I -S skills/flow-prove/scripts/flowd.py prove --repo /path/to/project` directly.
+
+Prove resolves Git HEAD, reads the committed policy, and executes each selected argv in a disposable checkout of that commit. Checks share the checkout for dependency installation and generated build outputs. A check that leaves HEAD or tracked files changed prevents sealing. Include required preparation in the policy. For example:
+
+```json
+{
+  "checks": [
+    {"name": "build-and-test", "argv": ["./build.sh"]}
+  ]
+}
+```
+
+A passing run prints a PR summary and the receipt path. Attach the JSON to the PR and include the summary. The receipt binds the commit, checks, exit codes and SHA-256 digests of stdout and stderr using HMAC-SHA256. Raw command output stays in the private run directory. Receipts include the check names and command digests. Use `flowd verify /path/to/receipt.json --check-logs` to verify the adjacent raw captures as well.
+
+Verify from a checkout of the same commit with the same key. Flow uses a base64-encoded 32-byte `FLOW_KEY` if supplied, or a private per-install key under `FLOW_HOME` created on first proof. A key holder can also sign receipts. Local proof assumes trusted repository commands running as your user. Keep any future CI signing key isolated from PR code.
+
+## Workflow runtime
 
 <p align="center">
   <img src="doc/assets/demo.svg" width="820" alt="A terminal: hello.flow is compiled and run and prints 42, then a recorded decision is replayed on another model and the diff lists the two steps that changed">
 </p>
 <p align="center"><sub>Real output. The first run is <code>examples/hello.flow</code>; the replay is the <code>score</code> fixture from the Python binding's tests.</sub></p>
 
-## What this is
-
-Flow is a language, a compiler and a runtime in one repository:
+Flow also includes a language, a compiler and a runtime for typed workflows:
 
 - **The language** describes an agent workflow as typed steps. Each tool a step calls declares its effect: a lookup, a model call, or a change to the outside world.
 - **`flowc`** compiles a `.flow` file into a JSON program, the IR.
@@ -56,7 +98,7 @@ flow onboard(Applicant) -> RiskDecision {
 
 It is a beta, and this is what stands behind it today:
 
-- `make test` passes 72 checks in `flowc` and 88 in `flowd`.
+- `make test` passes 72 checks in `flowc` and 90 in `flowd`.
 - CI builds both under GCC and Clang with `-std=c99 -pedantic -Wall -Wextra -Werror`, then runs them under AddressSanitizer, UBSan and TSan.
 - CI fuzzes the two parsers that read untrusted input, and checks that the IR and the traces come out byte for byte the same.
 - CI runs the Python and TypeScript binding tests. The Python suite has 164 tests, and they include the MCP server driven by a real MCP client, in process and over stdio.
@@ -76,7 +118,7 @@ The limits are under [What it will not do](#what-it-will-not-do).
 - **One runtime, several hosts.** C, Python and TypeScript all drive the same `libflowd`, and read the same IR and the same traces.
 - **Plain C99.** The compiler and the runtime need a C compiler, flex, bison, libcurl and libcrypto.
 
-## Quick start
+## Build the C runtime
 
 ```sh
 git clone https://github.com/pwngh/flow && cd flow
@@ -126,6 +168,8 @@ flowchart LR
 
 | Command | What it does |
 |---|---|
+| `flowd prove [--repo PATH]` | Executes the committed proof policy and seals a receipt. |
+| `flowd verify RECEIPT [--repo PATH]` | Checks the receipt seal and required checks against HEAD. |
 | `flowc file.flow -o file.ir.json` | Compiles a flow to IR. |
 | `flowd run file.ir.json [--flow NAME] [--input JSON] [--trace-dir DIR]` | Runs a flow with stub tools and writes a trace. |
 | `flowd trace <trace_dir> [--json]` | Prints one recorded run: its totals, then every step with its inputs and output. |
@@ -141,7 +185,7 @@ With `--model`, `flowd rerun` and `flowd eval` run the model steps again on anot
 
 - **Resume a run after a crash.** A run that crashes is not picked up again, and any change it already made stays made. For long jobs, run Flow inside a durable worker.
 - **Run two flows at once on one runtime handle.** Use one runtime per thread; a handle runs one flow at a time.
-- **Run your tools from the command line.** `flowd run` uses stub tools. Real tools need a host.
+- **Run arbitrary IR tools through `flowd run`.** That command uses stub tools. Bindings can supply real callbacks. The separate `flowd prove` command executes the verification commands in your committed policy.
 
 ## Docs
 

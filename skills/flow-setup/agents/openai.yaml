@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flow Setup"
+  short_description: "Configure proof checks and project rules"
+  default_prompt: "Use $flow-setup to configure the proof checks for this repository."
