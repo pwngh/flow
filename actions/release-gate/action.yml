@@ -1,19 +1,24 @@
 name: Flow release gate
 description: >-
-  Replays recorded agent sessions on the pull request's candidate model or
-  system prompt, on recorded tool results only, and posts the check
-  flow/release-gate on the pull request's head commit with a GitHub App's
-  token. Use it only from the workflow in workflow.yml beside this file.
+  Post an App-owned check on the pull request head. Replay mode compares
+  recorded sessions; receipt mode verifies a sealed proof from the PR body.
 inputs:
+  mode:
+    description: replay (default) or receipt. Each mode posts a distinct check.
+    default: replay
+    required: false
+  pull-request:
+    description: PR number used to fetch the live head, base and body in receipt mode.
+    required: false
   head-sha:
     description: The pull request's head commit (40 hex). Read as data only.
     required: true
   sessions:
-    description: The folder of recorded session files, in the default branch's checkout.
-    required: true
+    description: The folder of recorded sessions in the default branch checkout (replay mode).
+    required: false
   caps:
-    description: The caps file (model_calls, max_tokens, input_tokens), in the default branch's checkout.
-    required: true
+    description: The caps file (model_calls, max_tokens, input_tokens) in the default branch checkout (replay mode).
+    required: false
   app-client-id:
     description: The release gate GitHub App's client id.
     required: true
@@ -21,14 +26,29 @@ inputs:
     description: The release gate GitHub App's private key.
     required: true
   flow-key:
-    description: The base64 Flow install key that sealed the session files.
+    description: The base64 32-byte key for the selected mode. Use a dedicated trusted signer key for receipts.
     required: true
   anthropic-api-key:
-    description: The model API key used for the replays.
-    required: true
+    description: The model API key for replay mode.
+    required: false
 runs:
   using: composite
   steps:
+    - name: Validate gate mode
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        SESSIONS: ${{ inputs.sessions }}
+        CAPS: ${{ inputs.caps }}
+        PR_NUMBER: ${{ inputs.pull-request }}
+      run: |
+        set -euo pipefail
+        case "$MODE" in
+          replay) test -n "$SESSIONS" && test -n "$CAPS" ;;
+          receipt) [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] ;;
+          *) echo 'Unknown Flow release gate mode' >&2; exit 2 ;;
+        esac
+
     - name: Mint the app's installation token (checks write, contents read)
       id: app
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -44,12 +64,30 @@ runs:
       with:
         python-version: "3.12"
 
+    - name: Verify the receipt on the live pull request
+      if: inputs.mode == 'receipt'
+      shell: bash
+      env:
+        GH_APP_TOKEN: ${{ steps.app.outputs.token }}
+        FLOW_KEY: ${{ inputs.flow-key }}
+        FLOW_BINDINGS: ${{ github.action_path }}/../../bindings/python
+        REPO: ${{ github.repository }}
+        BASE_REF: ${{ github.event.repository.default_branch }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        PR_NUMBER: ${{ inputs.pull-request }}
+      run: |
+        set -euo pipefail
+        python -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from flowd.check.receipt import main; sys.exit(main(sys.argv[2:]))' \
+          "$FLOW_BINDINGS" --repo "$REPO" --pr "$PR_NUMBER" --head "$HEAD_SHA" --base-ref "$BASE_REF"
+
     - name: Install the model SDK
+      if: inputs.mode == 'replay'
       shell: bash
       run: python -I -m pip install --quiet "anthropic==2.16.0"
 
     - name: Read the candidate at the head commit, as data
       id: candidate
+      if: inputs.mode == 'replay'
       shell: bash
       env:
         GH_APP_TOKEN: ${{ steps.app.outputs.token }}
@@ -63,6 +101,7 @@ runs:
 
     - name: Replay and decide
       id: check
+      if: inputs.mode == 'replay'
       shell: bash
       env:
         PYTHONPATH: ${{ github.action_path }}/../../bindings/python
@@ -89,7 +128,7 @@ runs:
         rm -f "$FLOW_HOME/key"
 
     - name: Post flow/release-gate on the head commit
-      if: always()
+      if: always() && inputs.mode == 'replay'
       shell: bash
       env:
         GH_APP_TOKEN: ${{ steps.app.outputs.token }}

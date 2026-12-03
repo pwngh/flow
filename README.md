@@ -32,14 +32,14 @@ Choose Claude Code or Codex (or both), install **flow-setup** and **flow-prove**
 
 To use the namespaced commands from a Flow checkout, start Claude in the target project with `claude --plugin-dir /absolute/path/to/flow`.
 
-Setup inspects the project and asks which checks count as proof, whether missing proof should block a PR, and which reviewers the project uses. It writes the selected commands to `.flow/prove.json`, updates the Flow section in `AGENTS.md` and `CLAUDE.md`, and installs a terminal runner. Commit the policy and your changes before running prove. The merge preference is a project rule today. CI enforcement requires the planned receipt mode.
+Setup inspects the project and asks which checks count as proof, whether missing proof should block a PR, and which reviewers the project uses. It writes the selected commands to `.flow/prove.json`, updates the Flow section in `AGENTS.md` and `CLAUDE.md`, and installs a terminal runner. Commit the policy and your changes before running prove. To enforce the merge rule on GitHub, configure the App-owned receipt check described below.
 
 ## Verify a commit
 
 Run the prove skill or invoke the terminal runner printed by setup:
 
 ```sh
-~/.flow/bin/flowd prove
+~/.flow/bin/flowd prove --format markdown
 ~/.flow/bin/flowd verify /path/to/receipt.json
 ```
 
@@ -55,9 +55,11 @@ Prove resolves Git HEAD, reads the committed policy, and executes each selected 
 }
 ```
 
-A passing run prints a PR summary and the receipt path. Attach the JSON to the PR and include the summary. The receipt binds the commit, checks, exit codes and SHA-256 digests of stdout and stderr using HMAC-SHA256. Raw command output stays in the private run directory. Receipts include the check names and command digests. Use `flowd verify /path/to/receipt.json --check-logs` to verify the adjacent raw captures as well.
+Paste the **complete Markdown block** into the PR description, including the hidden receipt marker. It shows the full commit SHA, command for each check, duration, exit code and receipt SHA-256. Command arguments that may contain credentials are omitted from the display and can be inspected in the committed policy. Raw stdout and stderr stay in the private run directory. For scripts, the default JSON output includes the local receipt path.
 
-Verify from a checkout of the same commit with the same key. Flow uses a base64-encoded 32-byte `FLOW_KEY` if supplied, or a private per-install key under `FLOW_HOME` created on first proof. A key holder can also sign receipts. Local proof assumes trusted repository commands running as your user. Keep any future CI signing key isolated from PR code.
+**Verify on another machine.** Check out the same commit and supply the signer's base64-encoded 32-byte key as `FLOW_KEY` through your secret manager. Without that variable, Flow reads the private key at `$FLOW_HOME/key` (default `~/.flow/key`, mode 0600). The first local proof can create this file. Verification never creates a key and exits unsuccessfully if the key is missing or different. `--check-logs` also compares the private captures with the signed digests. A SHA-256 comparison alone identifies matching bytes; only a successful keyed verification authenticates the receipt. Keep the key out of the repo and PR. Every holder of the shared key can issue receipts.
+
+**Require proof on GitHub.** The release-gate action supports `mode: receipt` and posts `flow/prove` on the PR head. The verifier reads the live PR description and committed policies through the GitHub API. Use a dedicated per-repository key and require the check from your configured GitHub App. [Receipt gate setup](doc/guides/proof-gate.md)
 
 ## Workflow runtime
 

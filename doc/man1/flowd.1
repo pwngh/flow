@@ -49,14 +49,16 @@ Run repository verification commands and write a sealed proof receipt.
 .PP
 .RS
 .nf
-flowd prove [--repo DIR]
+flowd prove [--repo DIR] [--format json|markdown]
 .fi
 .RE
 .PP
 Reads the ordered checks in .flow/prove.json from the current Git commit.
 Each check has a name and an argv array. Commands share a disposable checkout
 of that commit. The JSON result includes the head commit, status, receipt path
-and a summary for the pull request. Raw stdout and stderr stay beside the
+and a summary for the pull request. Markdown output includes the receipt
+carrier, receipt digest, commands, durations and exit codes. Paste its complete
+stdout into the PR body. Raw stdout and stderr from each check stay beside the
 receipt in the private proofs directory under FLOW_HOME (default ~/.flow).
 .PP
 The proof runner requires Git and Python 3.10 or later. It accepts a

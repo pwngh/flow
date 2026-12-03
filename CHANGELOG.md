@@ -4,6 +4,8 @@
 
 ### Added
 
+- `flowd prove --format markdown` emits a copyable PR block with command timings, exit codes, a receipt digest and the sealed payload. The release gate’s receipt mode verifies that block against the protected policy and current PR head and posts `flow/prove`.
+
 - The setup and prove skills configure repository checks for Claude Code and Codex. `flowd prove` runs the committed commands on a fresh checkout and seals their exit codes and output digests. `flowd verify` checks the receipt against the current commit. Both proof commands are included in the standalone Python runner.
 
 - `flowc` compiles a `.flow` file to a JSON IR (`-o <file>`, standard output by default); the same source gives the same bytes when `SOURCE_DATE_EPOCH` is set to the same value.

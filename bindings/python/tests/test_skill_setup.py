@@ -113,3 +113,25 @@ def test_setup_replaces_malformed_prior_policy_with_confirmed_checks(project):
     assert result.returncode == 0, result.stderr
     assert ".flow/prove.json" in json.loads(result.stdout)["changed"]
     assert existing.read_text().count('"checks"') == 1
+
+
+@pytest.mark.parametrize("source", ["environment", "install"])
+def test_setup_refuses_to_write_signing_key(project, monkeypatch, source):
+    import base64
+
+    repo, _, home = project
+    key = os.urandom(32)
+    encoded = base64.b64encode(key).decode()
+    if source == "environment":
+        monkeypatch.setenv("FLOW_KEY", encoded)
+    else:
+        monkeypatch.delenv("FLOW_KEY", raising=False)
+        home.mkdir(mode=0o700)
+        path = home / "key"
+        path.write_bytes(key)
+        path.chmod(0o600)
+    result = apply(project, policy={"checks": [{"name": "smoke", "argv": ["example", encoded]}]})
+    assert result.returncode == 2
+    assert encoded not in result.stdout + result.stderr
+    assert not (repo / ".flow/prove.json").exists()
+    assert not (repo / "AGENTS.md").exists()

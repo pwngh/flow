@@ -167,3 +167,44 @@ def test_error_messages_never_echo_repository_paths(tmp_path):
     with FakeGitHub(files) as gh, pytest.raises(GateError) as err:
         read_candidate("owner/agent", HEAD, TOKEN, tmp_path, api=gh.url)
     assert "::" not in str(err.value) and "\n" not in str(err.value)
+
+
+def test_receipt_workflow_reads_pull_request_as_data_only():
+    folder = ROOT / "actions/release-gate"
+    if not folder.is_dir():
+        pytest.skip("needs the checkout's actions folder")
+    workflow = (folder / "receipt-workflow.yml").read_text()
+    assert "pull_request_target:" in workflow and "edited]" in workflow
+    assert "github.event.pull_request.base.ref == github.event.repository.default_branch" in workflow
+    assert "permissions: {}" in workflow and "environment: flow-proof" in workflow
+    assert "cancel-in-progress: false" in workflow
+    assert "github.event.pull_request.body" not in workflow
+    assert "head.repo" not in workflow and "head.ref" not in workflow
+    assert "actions/checkout" not in workflow and "run:" not in workflow
+    assert workflow.count("uses: ") == 1
+    assert "uses: pwngh/flow/actions/release-gate@FLOW_COMMIT_SHA" in workflow
+    assert "mode: receipt" in workflow
+    assert "flow-key: ${{ secrets.FLOW_PROOF_KEY }}" in workflow
+    assert "anthropic-api-key" not in workflow
+    assert "pull-request: ${{ github.event.pull_request.number }}" in workflow
+    assert "head-sha: ${{ github.event.pull_request.head.sha }}" in workflow
+
+
+def test_action_separates_replay_and_receipt_modes():
+    metadata = ROOT / "actions/release-gate/action.yml"
+    if not metadata.is_file():
+        pytest.skip("needs the checkout's actions folder")
+    action = metadata.read_text()
+    assert "default: replay" in action
+    steps = {step.splitlines()[0]: step for step in action.split("    - name: ")[1:]}
+    receipt = steps["Verify the receipt on the live pull request"]
+    assert "if: inputs.mode == 'receipt'" in receipt
+    assert "python -I -S" in receipt and "flowd.check.receipt import main" in receipt
+    assert "GH_APP_TOKEN: ${{ steps.app.outputs.token }}" in receipt
+    assert "FLOW_KEY: ${{ inputs.flow-key }}" in receipt
+    assert "BASE_REF: ${{ github.event.repository.default_branch }}" in receipt
+    assert "--repo \"$REPO\" --pr \"$PR_NUMBER\" --head \"$HEAD_SHA\" --base-ref \"$BASE_REF\"" in receipt
+    assert "${{" not in receipt.split("run: |", 1)[1]
+    for name in ("Install the model SDK", "Read the candidate at the head commit, as data",
+                 "Replay and decide", "Post flow/release-gate on the head commit"):
+        assert "inputs.mode == 'replay'" in steps[name]

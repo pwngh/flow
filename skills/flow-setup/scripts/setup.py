@@ -70,7 +70,7 @@ def rules_text(text, merge_bar, reviewers):
     block = newline.join([
         START, "## Flow proof", "",
         "Use the flow-prove skill or `flowd prove` to run the committed checks in "
-        "`.flow/prove.json`. Include the receipt summary in the PR.",
+        "`.flow/prove.json`. Paste the complete Markdown proof block into the PR description.",
         merge_rule, f"Reviewers: {reviewers}", END,
     ])
     if START in text:
@@ -137,6 +137,13 @@ def main():
         # Loading its functions also keeps the two independently installed skills aligned.
         engine = runpy.run_path(str(args.runner))
         policy = {"checks": engine["parse_policy"](sys.stdin.buffer.read())}
+        home = Path(os.environ.get("FLOW_HOME") or Path.home() / ".flow").expanduser()
+        if "FLOW_KEY" in os.environ or (home / "key").exists():
+            key = engine["proof_key"](home, create=False)
+            fields = [args.reviewers]
+            for check in policy["checks"]:
+                fields.extend([check["name"], *check["argv"]])
+            engine["reject_signing_key"](key, fields)
         print(json.dumps(configure(args, policy, engine["parse_policy"])))
     except (KeyError, OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f"Flow setup: {exc}\n")

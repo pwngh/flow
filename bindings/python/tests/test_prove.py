@@ -160,3 +160,87 @@ def test_dependency_outputs_survive_between_checks(project):
     run = invoke("prove")
     assert run.returncode == 0, run.stderr
     assert not (repo / "build.out").exists()
+
+
+def test_second_machine_verifies_only_with_matching_secret(project, tmp_path):
+    repo, env, invoke = project
+    commit_check(repo, ("test", [sys.executable, "-c", "print('ok')"]))
+    first = invoke("prove")
+    assert first.returncode == 0, first.stderr
+    receipt = Path(json.loads(first.stdout)["receipt"])
+    key = Path(env["FLOW_HOME"], "key").read_bytes()
+    assert len(key) == 32
+    env["FLOW_HOME"] = str(tmp_path / "teammate")
+    missing = invoke("verify", str(receipt), "--check-logs")
+    assert missing.returncode == 2
+    assert "no Flow verification key" in missing.stderr
+    assert not Path(env["FLOW_HOME"]).exists()
+    env["FLOW_KEY"] = base64.b64encode(key).decode()
+    assert invoke("verify", str(receipt)).returncode == 0
+    assert not Path(env["FLOW_HOME"]).exists()
+    assert env["FLOW_KEY"] not in receipt.read_text()
+    assert env["FLOW_KEY"] not in (repo / ".flow/prove.json").read_text()
+    env["FLOW_KEY"] = base64.b64encode(os.urandom(32)).decode()
+    assert invoke("verify", str(receipt)).returncode == 2
+
+
+def test_markdown_is_copyable_and_authenticates_private_output(project):
+    import hashlib
+    import re
+    import runpy
+
+    repo, env, invoke = project
+    key = bytes(range(32))
+    env["FLOW_KEY"] = base64.b64encode(key).decode()
+    checks = (("test", ["git", "rev-parse", "HEAD"]),
+              ("custom", ["echo", "--label", "custom value|quoted<", "--api-key", "secret-value"]))
+    commit_check(repo, *checks)
+    run = invoke("prove", "--format", "markdown")
+    assert run.returncode == 0, run.stderr
+    assert "git rev-parse HEAD" in run.stdout
+    assert "custom value&#124;quoted&lt;" in run.stdout
+    assert "secret-value" not in run.stdout
+    assert "checks[1].argv" in run.stdout
+    assert re.search(r"\| [0-9]+ ms \| 0 \|", run.stdout)
+    local_receipt = Path(run.stderr.split("Local receipt: ")[1].strip())
+    functions = runpy.run_path(str(RUNNER))
+    extracted = functions["extract_pr_receipt"]("Other PR text.\n\n" + run.stdout)
+    assert extracted == local_receipt.read_bytes()
+    assert hashlib.sha256(extracted).hexdigest() in run.stdout
+    assert "secret-value" not in extracted.decode()
+    public_proof = json.loads(extracted)["proof"]
+    assert all(type(row["duration_ms"]) is int and row["duration_ms"] >= 0
+               for row in public_proof["checks"])
+    assert functions["verify_receipt"](extracted, key, git(repo, "rev-parse", "HEAD"),
+                                       (repo / ".flow/prove.json").read_bytes()) == "passed"
+    marker = run.stdout.splitlines()[-1]
+    for bad in (marker + "\n" + marker, "", marker[:-3], "<!-- flow-proof:v9 QQ== -->",
+                "<!-- flow-proof:v1 * -->", "<!-- flow-proof:v1 " + "X" * 32772 + " -->"):
+        with pytest.raises(ValueError):
+            functions["extract_pr_receipt"](bad)
+
+
+def test_markdown_keeps_failed_verdict(project):
+    repo, _, invoke = project
+    commit_check(repo, ("test", [sys.executable, "-c", "raise SystemExit(9)"]))
+    run = invoke("prove", "--format", "markdown")
+    assert run.returncode == 1
+    assert "Flow proof failed" in run.stdout
+    assert " ms | 9 |" in run.stdout
+    assert run.stdout.splitlines()[-1].startswith("<!-- flow-proof:v1 ")
+
+
+def test_signing_key_in_committed_settings_is_rejected_without_echo(project):
+    repo, env, invoke = project
+    key = b"abcdefgh" * 4
+    env["FLOW_KEY"] = base64.b64encode(key).decode()
+    for name, argument in [(key.hex(), "ok"), ("test", env["FLOW_KEY"]),
+                           ("test", key.decode()), ("test", env["FLOW_KEY"].rstrip("="))]:
+        commit_check(repo, (name, ["echo", argument]))
+        run = invoke("prove", "--format", "markdown")
+        assert run.returncode == 2
+        assert "signing key appears" in run.stderr
+        assert key.hex() not in run.stderr + run.stdout
+        assert key.decode() not in run.stderr + run.stdout
+        assert env["FLOW_KEY"].rstrip("=") not in run.stderr + run.stdout
+        assert not list(Path(env["FLOW_HOME"]).rglob("receipt.json"))
