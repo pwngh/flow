@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -55,10 +56,12 @@ def decode(data):
     return json.loads(data, object_pairs_hook=unique_fields)
 
 
-def git(repo, *args):
+def git(repo, *args, offline=False):
     # A parent Git process (e.g. a hook) can export GIT_DIR / GIT_INDEX_FILE.
     # Always address the repository named here and disable checkout hooks.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "FLOW_KEY"}
+    if offline:
+        env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_OPTIONAL_LOCKS="0")
     result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, env=env)
@@ -178,11 +181,19 @@ def check_snapshot(snapshot, head, context):
         raise ValueError(f"{context}: snapshot HEAD or tracked files changed; receipt refused")
 
 
+def check_home_location(home, root):
+    for parent in (home, *home.parents):
+        if parent.is_symlink() and not (parent in (Path("/tmp"), Path("/var")) and parent.lstat().st_uid == 0):
+            raise ValueError("choose a FLOW_HOME without symlinked components")
+        if (parent == root or parent.name == ".git" or os.path.lexists(parent / ".git") or
+                ((parent / "HEAD").is_file() and (parent / "objects").is_dir())):
+            raise ValueError("set FLOW_HOME outside all Git repositories")
+
+
 def prove(repo, home, *, markdown=False):
     root, head = repo_head(repo)
     policy_hash, checks = policy_for(root, head)
-    if home.resolve().is_relative_to(root.resolve()):
-        raise ValueError("set FLOW_HOME to a private directory outside the source repository")
+    check_home_location(home, root)
     private_dir(home)
     key = proof_key(home, create=True)
     for check in checks:
@@ -348,9 +359,152 @@ def verify(repo, home, receipt, check_logs):
     return {"status": status, "head": head, "receipt": str(receipt)}, int(status != "passed")
 
 
+def doctor_key(home, root):
+    try:
+        check_home_location(home, root)
+        if not home.exists():
+            parent = next((p for p in home.parents if os.path.lexists(p)), None)
+            if parent is None or not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+                return ({"status": "invalid", "fix": "Choose a FLOW_HOME with a writable, searchable parent directory."},
+                        {"status": "unchecked"}, None)
+        for directory in (home, home / "proofs"):
+            if os.path.lexists(directory):
+                entry = directory.lstat()
+                if (not stat.S_ISDIR(entry.st_mode) or entry.st_mode & 0o077 or
+                        entry.st_uid != os.geteuid() or not os.access(directory, os.W_OK | os.X_OK)):
+                    raise ValueError("use private writable directories (0700)")
+    except (OSError, ValueError):
+        return ({"status": "unsafe", "fix": "Use private Flow directories outside Git and without symlinks."},
+                {"status": "unchecked"}, None)
+    path = home / "key"
+    env_key = "FLOW_KEY" in os.environ
+    existing = not env_key and os.path.lexists(path)
+    if existing:
+        entry = path.lstat()
+        if (not stat.S_ISREG(entry.st_mode) or stat.S_IMODE(entry.st_mode) != 0o600
+                or entry.st_uid != os.geteuid()):
+            return {"status": "ready"}, {"status": "unsafe", "fix": "Use an owned regular key file with mode 0600."}, None
+    try:
+        if not env_key:
+            private_dir(home)
+        key = proof_key(home, create=not env_key)
+        info = {"status": "ready", "source": "FLOW_KEY" if env_key else "install_key"}
+        if not env_key and not existing:
+            info["initialized"] = True
+        return {"status": "ready"}, info, key
+    except (OSError, ValueError):
+        return {"status": "ready"}, {"status": "invalid", "fix": "Use a writable Flow home and a 32-byte key (base64 in FLOW_KEY, raw in the file)."}, None
+
+
+def doctor_policy(root, head, read, key):
+    def validate(data):
+        if data is None:
+            return "missing", None
+        try:
+            checks = parse_policy(data)
+            for check in checks:
+                if key is not None:
+                    reject_signing_key(key, [check["name"], *check["argv"]])
+            return "valid", checks
+        except (ValueError, RecursionError):
+            return "invalid", None
+
+    path = root / POLICY
+    if path.parent.is_symlink() or path.is_symlink() or (path.exists() and not path.is_file()):
+        return {"status": "unsafe", "fix": "Use a regular .flow/prove.json inside the repository."}
+    working = path.read_bytes() if path.is_file() else None
+    entry = read("ls-tree", head, "--", POLICY) if head else b""
+    committed = read("cat-file", "blob", f"{head}:{POLICY}") if entry else None
+    working_status, working_checks = validate(working)
+    committed_status, committed_checks = validate(committed)
+    report = {"working": working_status, "committed": committed_status}
+    if entry and not entry.startswith((b"100644 blob ", b"100755 blob ")):
+        report["committed"] = "invalid"
+    if report["working"] != "valid":
+        return dict(report, status=report["working"], fix="Run Flow setup or restore a valid proof policy.")
+    if working_checks != committed_checks or report["committed"] != "valid":
+        return dict(report, status="pending_commit", fix="Commit .flow/prove.json before proving this configuration.")
+    return dict(report, status="ready")
+
+
+def doctor_skills(root):
+    result = {"status": "optional", "install": "npx skills add pwngh/flow"}
+    for host, folder in (("codex", ".agents"), ("claude", ".claude")):
+        locations = [base / folder / "skills" for base in (root, Path.home()) if base is not None]
+        availability = {}
+        for name, script in (("flow-setup", "setup.py"), ("flow-prove", "flowd.py")):
+            installed = any((loc / name / "SKILL.md").is_file() and (loc / name / "scripts" / script).is_file()
+                            for loc in locations)
+            availability[name] = "installed" if installed else "absent"
+        result[host] = availability
+    return result
+
+
+def doctor(repo, home):
+    """Report readiness; only a missing local signing key may be initialized."""
+    root = head = None
+    mode = os.environ.get("FLOW_CLI_ENTRYPOINT")
+    checks = {
+        "python": {"status": "ready", "version": sys.version.split()[0]},
+        "runner": {"status": "ready", "entrypoint": mode if mode in ("native", "npx") else "python",
+                   "engine": "stdlib Python proof runner"},
+        "repository": {"status": "unchecked"}, "policy": {"status": "unchecked"},
+    }
+    if sys.version_info < (3, 10):
+        checks["python"].update(status="invalid", fix="Install Python 3.10 or newer.")
+    where = repo.resolve()
+    project = next((p for p in (where, *where.parents) if (p / ".git").exists()), where)
+    binary = shutil.which("git")
+    def read(*args):
+        return git(root or repo, *args, offline=True)
+
+    if not binary:
+        checks["git"] = {"status": "missing", "fix": "Install Git and add it to PATH."}
+    elif not Path(binary).is_absolute() or project in Path(binary).resolve().parents or project in Path(binary).parents:
+        checks["git"] = {"status": "unsafe", "fix": "Put a trusted Git installation before the project on PATH."}
+    else:
+        checks["git"] = {"status": "ready"}
+        try:
+            root = Path(os.fsdecode(read("rev-parse", "--show-toplevel")).rstrip("\n"))
+            try:
+                head = read("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+                state = {"status": "ready", "head": head}
+            except ValueError:
+                branch = read("symbolic-ref", "-q", "HEAD").decode().strip()
+                if read("for-each-ref", "--format=%(refname)", branch):
+                    raise ValueError("unreadable HEAD")
+                state = {"status": "unborn", "fix": "Create the first commit."}
+            # Suppress executable clean filters and FSMonitor hooks during status.
+            options = ["-c", "core.fsmonitor=false"]
+            for name in read("config", "-z", "--name-only", "--list").split(b"\0"):
+                if name.startswith(b"filter.") and name.endswith((b".clean", b".process", b".required")):
+                    options.extend(["-c", os.fsdecode(name) + ("=false" if name.endswith(b".required") else "=")])
+            rows = read(*options, "status", "--porcelain=v1", "-z", "--no-renames",
+                        "--ignore-submodules=dirty", "--untracked-files=all").split(b"\0")[:-1]
+            untracked = sum(row.startswith(b"?? ") for row in rows)
+            checks["repository"] = dict(state, clean=not rows, untracked_files=untracked,
+                                        tracked_changes=len(rows) - untracked)
+        except (OSError, ValueError):
+            checks["repository"] = {"status": "invalid", "fix": "Use a readable Git working tree with a valid HEAD."}
+    checks["skills"] = doctor_skills(root)
+    try:
+        checks["flow_home"], checks["signing_key"], key = doctor_key(home, root)
+        if checks["repository"]["status"] in ("ready", "unborn"):
+            checks["policy"] = doctor_policy(root, head, read, key)
+    except (OSError, ValueError):
+        checks["policy"] = {"status": "invalid", "fix": "Check permissions on FLOW_HOME and .flow/prove.json."}
+    if any(c["status"] in {"missing", "unsafe", "invalid", "unchecked"} for c in checks.values()):
+        return {"status": "error", "checks": checks}, 2
+    if checks["policy"]["status"] == "pending_commit":
+        return {"status": "pending_commit", "checks": checks}, 1
+    return {"status": "ready", "checks": checks}, 0
+
+
 def main():
     parser = argparse.ArgumentParser(prog="flowd", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    inspect = commands.add_parser("doctor", help="check local proof readiness and initialize a private signing key if needed")
+    inspect.add_argument("--repo", type=Path, default=Path.cwd())
     run = commands.add_parser("prove", help="run committed verification checks and seal a receipt")
     run.add_argument("--repo", type=Path, default=Path.cwd())
     run.add_argument("--format", choices=("json", "markdown"), default="json",
@@ -363,7 +517,9 @@ def main():
     home = Path(os.environ.get("FLOW_HOME") or Path.home() / ".flow").expanduser().absolute()
     os.umask(0o077)
     try:
-        if args.command == "prove":
+        if args.command == "doctor":
+            result, code = doctor(args.repo, home)
+        elif args.command == "prove":
             result, code = prove(args.repo, home, markdown=args.format == "markdown")
         else:
             result, code = verify(args.repo, home, args.receipt, args.check_logs)

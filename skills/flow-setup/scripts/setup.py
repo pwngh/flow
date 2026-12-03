@@ -95,6 +95,9 @@ def configure(args, policy, parse_policy):
         env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
     )
     root = Path(result.stdout.rstrip("\n")).resolve()
+    home = Path(os.environ.get("FLOW_HOME") or Path.home() / ".flow").expanduser().resolve()
+    if home.is_relative_to(root):
+        raise ValueError("set FLOW_HOME to a private directory outside the source repository")
     policy_path = root / ".flow" / "prove.json"
     if policy_path.is_symlink() or policy_path.parent.is_symlink():
         raise ValueError("expected .flow/prove.json inside the repository")

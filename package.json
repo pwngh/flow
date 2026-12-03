@@ -1,0 +1,14 @@
+{
+  "name": "@pwngh/flow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run Flow's repository proof commands through npx",
+  "license": "MIT",
+  "bin": {
+    "flow": "./bin/flow.js"
+  },
+  "files": [
+    "bin/flow.js",
+    "skills/flow-prove/scripts/flowd.py"
+  ]
+}

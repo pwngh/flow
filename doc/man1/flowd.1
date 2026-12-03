@@ -44,6 +44,20 @@ tool behavior happens through
 called from a host program or via a language binding: the library
 owns the tool implementations and records traces.
 .SH SUBCOMMANDS
+.SS doctor
+Check proof readiness before running repository commands.
+.PP
+.RS
+.nf
+flowd doctor [--repo DIR]
+.fi
+.RE
+.PP
+Reports the Git head and checkout status, committed and working proof policy,
+runner, skill installation, and private signing key status as JSON.
+With no supplied FLOW_KEY, doctor can initialize the local install key
+in a private Flow home outside version control.
+A pending policy needs a commit before it can be proved.
 .SS prove
 Run repository verification commands and write a sealed proof receipt.
 .PP

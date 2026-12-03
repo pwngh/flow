@@ -113,6 +113,8 @@ jobs:
             "$(sed -n 's/^version = "\(.*\)"/\1/p' bindings/python/pyproject.toml)"
           check bindings/python/flowd/__init__.py \
             "$(sed -n 's/^__version__ = "\(.*\)"/\1/p' bindings/python/flowd/__init__.py)"
+          check package.json \
+            "$(sed -n 's/^  "version": "\(.*\)",/\1/p' package.json)"
           check bindings/typescript/package.json \
             "$(sed -n 's/^  "version": "\(.*\)",/\1/p' bindings/typescript/package.json)"
           [ "$level" = warning ] || [ "$bad" -eq 0 ]
