@@ -245,6 +245,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Smoke test the installed npx CLI
+        run: sh scripts/test-npx.sh
       - name: TypeScript binding tests
         working-directory: bindings/typescript
         run: npm install && npm test

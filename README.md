@@ -12,9 +12,29 @@ Give the PR a sealed record of the commands, their exit codes and their output d
 ![C99](https://img.shields.io/badge/C-99-555)
 ![runs on Linux and macOS](https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS-8a6846)
 
-[Install the skills](#install-the-skills) · [Verify a commit](#verify-a-commit) · [Workflow runtime](#workflow-runtime) · [Docs](#docs)
+[Terminal quick start](#use-flow-from-the-terminal) · [Install the skills](#install-the-skills) · [Verify a commit](#verify-a-commit) · [Workflow runtime](#workflow-runtime) · [Docs](#docs)
 
 </div>
+
+## Use Flow from the terminal
+
+From a project configured with Flow, check the environment and produce a PR receipt:
+
+```sh
+npx --yes github:pwngh/flow doctor
+npx --yes github:pwngh/flow prove --format markdown
+```
+
+For repeated use, install Flow in the project once. The local executable is named `flow`:
+
+```sh
+npm install --save-dev github:pwngh/flow
+npx flow doctor
+npx flow prove --format markdown
+npx flow verify /path/to/receipt.json --check-logs
+```
+
+Use the GitHub-qualified form in a project without that dependency. The package is named `@pwngh/flow` and distributed from GitHub. The Node launcher looks for a compatible native CLI at `$FLOWD_PREFIX/bin/flowd` when `FLOWD_PREFIX` is absolute, then at `flowd/flowd` in a built Flow checkout. Otherwise it uses the bundled Python proof runner. Both paths use the same proof implementation. The native executable and the terminal runner installed by the setup skill use the name `flowd`.
 
 ## Install the skills
 
@@ -32,7 +52,7 @@ Choose Claude Code or Codex (or both), install **flow-setup** and **flow-prove**
 
 To use the namespaced commands from a Flow checkout, start Claude in the target project with `claude --plugin-dir /absolute/path/to/flow`.
 
-Setup inspects the project and asks which checks count as proof, whether missing proof should block a PR, and which reviewers the project uses. It writes the selected commands to `.flow/prove.json`, updates the Flow section in `AGENTS.md` and `CLAUDE.md`, and installs a terminal runner. Commit the policy and your changes before running prove. To enforce the merge rule on GitHub, configure the App-owned receipt check described below.
+Setup inspects the project and asks which checks count as proof, whether missing proof should block a PR, and which reviewers the project uses. It writes the selected commands to `.flow/prove.json`, updates the Flow section in `AGENTS.md` and `CLAUDE.md`, and installs a terminal runner. Setup runs `flowd doctor`, then runs a live proof and verifies its receipt when the confirmed policy matches HEAD. A new or edited policy needs a commit first. Setup identifies that checkpoint so the first receipt covers the policy the team actually approved. To enforce the merge rule on GitHub, configure the App-owned receipt check described below.
 
 ## Verify a commit
 
@@ -43,7 +63,7 @@ Run the prove skill or invoke the terminal runner printed by setup:
 ~/.flow/bin/flowd verify /path/to/receipt.json
 ```
 
-The default install is under `~/.flow`. If you use `FLOW_HOME`, use the path setup reports. The native `flowd` from this source tree also accepts both commands. From a source checkout you can run `python3 -I -S skills/flow-prove/scripts/flowd.py prove --repo /path/to/project` directly.
+Setup preserves existing native installations. It places its Python runner in `$FLOW_HOME/bin` (default `~/.flow/bin`) as `flowd` or `flowd-proof`. If both names are occupied, use `python3 -I -S /reported/path/to/flowd.py` before each `doctor`, `prove` and `verify` command.
 
 Prove resolves Git HEAD, reads the committed policy, and executes each selected argv in a disposable checkout of that commit. Checks share the checkout for dependency installation and generated build outputs. A check that leaves HEAD or tracked files changed prevents sealing. Include required preparation in the policy. For example:
 
@@ -170,6 +190,7 @@ flowchart LR
 
 | Command | What it does |
 |---|---|
+| `flowd doctor [--repo PATH]` | Checks HEAD, the proof policy, private key storage, and available skill installations. |
 | `flowd prove [--repo PATH]` | Executes the committed proof policy and seals a receipt. |
 | `flowd verify RECEIPT [--repo PATH]` | Checks the receipt seal and required checks against HEAD. |
 | `flowc file.flow -o file.ir.json` | Compiles a flow to IR. |
@@ -185,8 +206,11 @@ With `--model`, `flowd rerun` and `flowd eval` run the model steps again on anot
 
 ## What it will not do
 
+- **Count local edits as proof.** The receipt covers the committed policy and source at one Git SHA. Every proof reruns the checks in a fresh checkout.
+- **Commit signing keys.** Keys belong in a private Flow home outside Git or in a secret manager. Installing skills updates the tooling; project rules and keys have their own locations.
+- **Merge or override branch protection.** Flow posts a check for the exact PR head. GitHub enforces that check when the repository requires it. Merging stays with the repository's authorized workflow.
 - **Resume a run after a crash.** A run that crashes is not picked up again, and any change it already made stays made. For long jobs, run Flow inside a durable worker.
-- **Run two flows at once on one runtime handle.** Use one runtime per thread; a handle runs one flow at a time.
+- **Run two flows at once on one runtime handle.** Serialize library calls across threads; use separate processes for parallel runs.
 - **Run arbitrary IR tools through `flowd run`.** That command uses stub tools. Bindings can supply real callbacks. The separate `flowd prove` command executes the verification commands in your committed policy.
 
 ## Docs

@@ -12,6 +12,7 @@ chmod +x python3
 printf 'raise RuntimeError("unexpected import from working directory")\n' > json.py
 export PATH=.:"$PATH" PYTHONPATH="$work"
 
+./flowd doctor --help >/dev/null
 ./flowd prove --help >/dev/null
 ./flowd verify --help >/dev/null
 if ./flowd verify missing-receipt.json >/dev/null 2>&1; then
@@ -32,3 +33,5 @@ set -- "$FLOW_HOME"/proofs/run-*/receipt.json
 test "$#" = 1
 ./flowd verify "$1" --repo sample --check-logs >/dev/null
 test "$(cat "$(dirname "$1")/head.stdout")" = "$(git -C sample rev-parse HEAD)"
+./flowd doctor --repo sample > diagnosis.json
+grep -q '"entrypoint": "native"' diagnosis.json

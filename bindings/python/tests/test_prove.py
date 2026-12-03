@@ -244,3 +244,159 @@ def test_signing_key_in_committed_settings_is_rejected_without_echo(project):
         assert key.decode() not in run.stderr + run.stdout
         assert env["FLOW_KEY"].rstrip("=") not in run.stderr + run.stdout
         assert not list(Path(env["FLOW_HOME"]).rglob("receipt.json"))
+
+
+
+def test_doctor_ready_initializes_private_key_once_with_no_check_execution(project):
+    repo, env, invoke = project
+    marker = repo / "unexpected-check"
+    commit_check(repo, ("check", [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"]))
+    first = invoke("doctor")
+    assert first.returncode == 0, first.stdout + first.stderr
+    checks = json.loads(first.stdout)["checks"]
+    assert checks["policy"] == {"working": "valid", "committed": "valid", "status": "ready"}
+    assert checks["signing_key"]["initialized"]
+    assert checks["repository"]["clean"]
+    key_file = Path(env["FLOW_HOME"]) / "key"
+    key = key_file.read_bytes()
+    assert len(key) == 32 and key_file.stat().st_mode & 0o077 == 0
+    assert not marker.exists()
+    (repo / "untracked").touch()
+    second = invoke("doctor")
+    assert second.returncode == 0
+    again = json.loads(second.stdout)["checks"]
+    assert again["signing_key"] == {"status": "ready", "source": "install_key"}
+    assert again["repository"]["untracked_files"] == 1 and not again["repository"]["clean"]
+    assert key_file.read_bytes() == key
+    assert base64.b64encode(key).decode() not in first.stdout + second.stdout
+
+
+def test_doctor_unborn_missing_invalid_and_pending_policy(project):
+    repo, env, invoke = project
+    env["FLOW_KEY"] = base64.b64encode(os.urandom(32)).decode()
+    assert not Path(env["FLOW_HOME"]).exists()
+    initial = invoke("doctor")
+    result = json.loads(initial.stdout)
+    assert initial.returncode == 2 and result["checks"]["repository"]["status"] == "unborn"
+    assert result["checks"]["policy"]["status"] == "missing"
+    policy = repo / ".flow/prove.json"
+    policy.write_text('{"checks":[{"name":"code","argv":["false"]}]}')
+    pending = invoke("doctor")
+    assert pending.returncode == 1
+    assert json.loads(pending.stdout)["status"] == "pending_commit"
+    assert not Path(env["FLOW_HOME"]).exists()
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=Flow", "-c", "user.email=test@example.org", "commit", "-qm", "policy")
+    policy.write_text('{"checks":42}')
+    bad = invoke("doctor")
+    assert bad.returncode == 2
+    assert json.loads(bad.stdout)["checks"]["policy"]["committed"] == "valid"
+    policy.write_text('{"checks":[{"name":"fixed","argv":["true"]}]}')
+    pending = invoke("doctor")
+    assert pending.returncode == 1 and json.loads(pending.stdout)["checks"]["repository"]["tracked_changes"] == 1
+
+
+def test_doctor_refuses_unsafe_key_locations_and_reports_opaque_errors(project, tmp_path):
+    repo, env, invoke = project
+    commit_check(repo, ("example", ["false"]))
+    other_repo = tmp_path / "other"
+    git(tmp_path, "init", "-q", str(other_repo))
+    for home in [repo / ".private", other_repo / ".private"]:
+        env["FLOW_HOME"] = str(home)
+        probe = invoke("doctor")
+        assert probe.returncode == 2 and json.loads(probe.stdout)["checks"]["flow_home"]["status"] == "unsafe"
+        assert invoke("prove").returncode == 2
+        assert not home.exists()
+    home = tmp_path / "private"
+    home.mkdir(mode=0o700)
+    fake = tmp_path / "symlink"
+    fake.symlink_to(home, target_is_directory=True)
+    env["FLOW_HOME"] = str(fake / "subdirectory")
+    assert invoke("doctor").returncode == 2 and not (home / "subdirectory").exists()
+    env["FLOW_HOME"] = str(home)
+    secret = "never-print-this-" * 2
+    (home / "key").write_text(secret)
+    (home / "key").chmod(0o644)
+    probe = invoke("doctor")
+    assert probe.returncode == 2 and secret not in probe.stdout + probe.stderr
+    assert json.loads(probe.stdout)["checks"]["signing_key"]["status"] == "unsafe"
+    (home / "key").chmod(0o400)
+    assert json.loads(invoke("doctor").stdout)["checks"]["signing_key"]["status"] == "unsafe"
+    (home / "key").unlink()
+    env["FLOW_KEY"] = secret
+    probe = invoke("doctor")
+    assert probe.returncode == 2 and secret not in probe.stdout + probe.stderr
+    assert not (home / "key").exists()
+
+
+def test_doctor_discovers_project_skills_and_does_not_use_project_executables(project):
+    repo, env, invoke = project
+    commit_check(repo, ("test", ["false"]))
+    skill = repo / ".agents/skills/flow-prove"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "scripts/flowd.py").touch()
+    (skill / "SKILL.md").touch()
+    env["FLOW_CLI_ENTRYPOINT"] = "npx"
+    report = json.loads(invoke("doctor").stdout)
+    assert report["checks"]["skills"]["codex"]["flow-prove"] == "installed"
+    assert report["checks"]["runner"]["entrypoint"] == "npx"
+    fake = repo / "git"
+    sentinel = repo / "git-ran"
+    fake.write_text(f"#!/bin/sh\ntouch '{sentinel}'\n")
+    fake.chmod(0o755)
+    env["PATH"] = str(repo) + os.pathsep + env["PATH"]
+    probe = invoke("doctor")
+    assert probe.returncode == 2
+    assert json.loads(probe.stdout)["checks"]["git"]["status"] == "unsafe" and not sentinel.exists()
+
+
+def test_doctor_equates_valid_worktree_policy_with_committed_crlf_normalization(project):
+    repo, _, invoke = project
+    (repo / ".gitattributes").write_text(".flow/prove.json text eol=crlf\n")
+    commit_check(repo, ("test", ["git", "rev-parse", "HEAD"]))
+    policy = repo / ".flow/prove.json"
+    # Create an actual clean filtered checkout with CRLF locally and LF in Git.
+    doc = json.loads(policy.read_bytes())
+    policy.write_bytes((json.dumps(doc, indent=2) + "\n").encode().replace(b"\n", b"\r\n"))
+    git(repo, "-c", "user.name=Flow", "-c", "user.email=test@example.org", "commit", "-qam", "format")
+    assert b"\r\n" in policy.read_bytes()
+    assert "\r" not in git(repo, "show", "HEAD:.flow/prove.json")
+    assert not git(repo, "status", "--porcelain")
+    result = invoke("doctor")
+    assert result.returncode == 0, result.stdout
+    assert json.loads(result.stdout)["checks"]["policy"]["status"] == "ready"
+    proof = invoke("prove")
+    assert proof.returncode == 0, proof.stderr
+    import hashlib
+    head_blob = subprocess.check_output(["git", "-C", str(repo), "show", "HEAD:.flow/prove.json"])
+    receipt = json.loads(Path(json.loads(proof.stdout)["receipt"]).read_bytes())["proof"]
+    assert receipt["policy_sha256"] == hashlib.sha256(head_blob).hexdigest()
+
+
+def test_doctor_rejects_uncreatable_flow_home_with_env_key(project, tmp_path):
+    repo, env, invoke = project
+    commit_check(repo, ("test", ["true"]))
+    parent = tmp_path / "file"
+    parent.write_bytes(b"sentinel")
+    env["FLOW_HOME"] = str(parent / "missing" / "home")
+    env["FLOW_KEY"] = base64.b64encode(os.urandom(32)).decode()
+    result = invoke("doctor")
+    assert result.returncode == 2, result.stdout
+    assert json.loads(result.stdout)["checks"]["flow_home"]["status"] != "ready"
+    assert parent.read_bytes() == b"sentinel"
+
+
+def test_doctor_and_prove_prefer_flow_key_over_unused_install_key(project):
+    repo, env, invoke = project
+    commit_check(repo, ("test", ["true"]))
+    home = Path(env["FLOW_HOME"])
+    home.mkdir(mode=0o700)
+    unused = home / "key"
+    unused.write_bytes(b"unused local key")
+    unused.chmod(0o644)
+    env["FLOW_KEY"] = base64.b64encode(os.urandom(32)).decode()
+    result = invoke("doctor")
+    assert result.returncode == 0, result.stdout
+    assert json.loads(result.stdout)["checks"]["signing_key"] == {"status": "ready", "source": "FLOW_KEY"}
+    assert invoke("prove").returncode == 0
+    assert unused.read_bytes() == b"unused local key"

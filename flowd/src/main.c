@@ -57,6 +57,7 @@ print_help(void)
         "usage: flowd <subcommand> [options]\n"
         "\n"
         "subcommands:\n"
+        "  doctor        inspect the local proof configuration\n"
         "  prove         run committed checks and seal a proof receipt\n"
         "  verify        verify a proof receipt against the current commit\n"
         "  run           execute a flow from a compiled IR and write a trace\n"
@@ -164,6 +165,12 @@ cmd_proof(int argc, char **argv)
         free(args);
         free(search);
         fputs("flowd: out of memory\n", stderr);
+        return 2;
+    }
+    if (setenv("FLOW_CLI_ENTRYPOINT", "native", 1) != 0) {
+        perror("flowd: cannot identify entry point");
+        free(args);
+        free(search);
         return 2;
     }
     args[1] = "-I"; /* Ignore Python environment and user site imports. */
@@ -1418,7 +1425,8 @@ main(int argc, char **argv)
         }
         return cmd_canonical_dump(argv[2]);
     }
-    if (strcmp(argv[1], "prove") == 0 || strcmp(argv[1], "verify") == 0) {
+    if (strcmp(argv[1], "prove") == 0 || strcmp(argv[1], "verify") == 0 ||
+        strcmp(argv[1], "doctor") == 0) {
         return cmd_proof(argc - 1, argv + 1);
     }
     if (strcmp(argv[1], "run") == 0) {
