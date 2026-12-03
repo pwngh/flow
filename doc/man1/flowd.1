@@ -1,4 +1,4 @@
-.TH FLOWD 1 "May 2026" "" "Flow Manual"
+.TH FLOWD 1 "December 3, 2026" "" "Flow Manual"
 .SH NAME
 flowd \- the Flow runtime CLI
 .SH SYNOPSIS
@@ -44,6 +44,38 @@ tool behavior happens through
 called from a host program or via a language binding: the library
 owns the tool implementations and records traces.
 .SH SUBCOMMANDS
+.SS prove
+Run repository verification commands and write a sealed proof receipt.
+.PP
+.RS
+.nf
+flowd prove [--repo DIR]
+.fi
+.RE
+.PP
+Reads the ordered checks in .flow/prove.json from the current Git commit.
+Each check has a name and an argv array. Commands share a disposable checkout
+of that commit. The JSON result includes the head commit, status, receipt path
+and a summary for the pull request. Raw stdout and stderr stay beside the
+receipt in the private proofs directory under FLOW_HOME (default ~/.flow).
+.PP
+The proof runner requires Git and Python 3.10 or later. It accepts a
+base64-encoded 32-byte FLOW_KEY or uses the private install key
+at FLOW_HOME/key.
+Run it on trusted repository commands. A key holder can issue receipts.
+.SS verify
+Check the receipt's HMAC, current Git commit, committed policy
+and check results.
+.PP
+.RS
+.nf
+flowd verify RECEIPT [--repo DIR] [--check-logs]
+.fi
+.RE
+.PP
+With --check-logs, verify both local stream captures for each check.
+Proof commands exit 0 for passing checks, 1 for recorded check failures
+and 2 when they cannot produce or verify the receipt.
 .SS run
 Execute a flow from a compiled IR and write a trace.
 .PP

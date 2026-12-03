@@ -1,0 +1,8 @@
+{
+  "name": "flow",
+  "description": "Set up repository checks and produce a sealed receipt for the current commit.",
+  "version": "0.1.0",
+  "author": {
+    "name": "pwngh"
+  }
+}

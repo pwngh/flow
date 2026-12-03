@@ -24,7 +24,14 @@
  * surface and may change between phases.
  */
 
+#define _XOPEN_SOURCE 700
 #include <dirent.h>
+#include <errno.h>
+#include <limits.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +57,8 @@ print_help(void)
         "usage: flowd <subcommand> [options]\n"
         "\n"
         "subcommands:\n"
+        "  prove         run committed checks and seal a proof receipt\n"
+        "  verify        verify a proof receipt against the current commit\n"
         "  run           execute a flow from a compiled IR and write a trace\n"
         "  trace         print a readable view of one recorded run\n"
         "  rerun         re-execute a recorded run and write a new trace\n"
@@ -111,6 +120,78 @@ print_help(void)
         "                          byte-deterministic JSON canonical form\n"
         "                          of the loaded runtime state\n",
         stdout);
+}
+
+/* The release archive and source checkout both keep the skill one directory
+ * above the binary's directory. Resolve the running image before deriving
+ * that location so symlinks and a different working directory work. */
+static char *
+executable_path(void)
+{
+#if defined(__APPLE__)
+    char path[PATH_MAX];
+    uint32_t size = sizeof(path);
+    if (_NSGetExecutablePath(path, &size) == 0) return realpath(path, NULL);
+#elif defined(__linux__)
+    return realpath("/proc/self/exe", NULL);
+#endif
+    return NULL;
+}
+
+static int
+cmd_proof(int argc, char **argv)
+{
+    char *exe = executable_path();
+    char script[PATH_MAX];
+    char *slash = exe ? strrchr(exe, '/') : NULL;
+    if (slash == NULL) {
+        free(exe);
+        fputs("flowd: cannot resolve the location of the running binary\n", stderr);
+        return 2;
+    }
+    *slash = '\0';
+    int n = snprintf(script, sizeof(script), "%s/../skills/flow-prove/scripts/flowd.py", exe);
+    free(exe);
+    if (n < 0 || (size_t)n >= sizeof(script) || access(script, R_OK) != 0) {
+        fputs("flowd: the bundled flow-prove script is missing; install the full Flow archive\n", stderr);
+        return 2;
+    }
+
+    char **args = calloc((size_t)argc + 5, sizeof(*args));
+    const char *path = getenv("PATH");
+    char *search = strdup(path ? path : "/usr/bin:/bin");
+    if (!args || !search) {
+        free(args);
+        free(search);
+        fputs("flowd: out of memory\n", stderr);
+        return 2;
+    }
+    args[1] = "-I"; /* Ignore Python environment and user site imports. */
+    args[2] = "-S";
+    args[3] = script;
+    memcpy(args + 4, argv, (size_t)argc * sizeof(*argv));
+
+    /* Relative PATH entries could select a python3 from the repository
+     * being checked. Honor the user's ordered, absolute interpreter paths. */
+    char *next = NULL;
+    for (char *dir = strtok_r(search, ":", &next); dir; dir = strtok_r(NULL, ":", &next)) {
+        if (dir[0] != '/') continue;
+        char python[PATH_MAX];
+        n = snprintf(python, sizeof(python), "%s/python3", dir);
+        if (n < 0 || (size_t)n >= sizeof(python)) continue;
+        args[0] = python;
+        execv(python, args);
+        if (errno != ENOENT && errno != ENOTDIR && errno != EACCES) {
+            perror("flowd: cannot run python3");
+            free(args);
+            free(search);
+            return 2;
+        }
+    }
+    free(args);
+    free(search);
+    fputs("flowd: proof commands require python3 on an absolute PATH entry\n", stderr);
+    return 2;
 }
 
 /* `run` subcommand — execute a flow end to end against type-directed
@@ -1336,6 +1417,9 @@ main(int argc, char **argv)
             return 2;
         }
         return cmd_canonical_dump(argv[2]);
+    }
+    if (strcmp(argv[1], "prove") == 0 || strcmp(argv[1], "verify") == 0) {
+        return cmd_proof(argc - 1, argv + 1);
     }
     if (strcmp(argv[1], "run") == 0) {
         return cmd_run(argc - 2, argv + 2);

@@ -124,6 +124,8 @@ jobs:
           set -eu
           stage="$RUNNER_TEMP/stage/$NAME"
           mkdir -p dist "$stage/bin" "$stage/lib" "$stage/include" "$stage/share/man"
+          mkdir -p "$stage/skills/flow-prove/scripts"
+          cp skills/flow-prove/scripts/flowd.py "$stage/skills/flow-prove/scripts/"
           cp flowc/flowc flowd/flowd "$stage/bin/"
           cp flowd/libflowd.a "$stage/lib/"
           cp flowd/src/flowd.h "$stage/include/"
@@ -145,6 +147,7 @@ jobs:
           "$root/bin/flowc" examples/hello.flow -o "$work/hello.ir.json"
           out=$("$root/bin/flowd" run "$work/hello.ir.json" --input 16 --trace-dir "$work/traces")
           test "$out" = 42
+          sh flowd/tests/cli/test_proof_dispatch.sh "$root/bin/flowd"
           cat > "$work/link.c" <<'EOF'
           #include "flowd.h"
           int main(void) {
@@ -233,6 +236,8 @@ jobs:
               cd "$work"
               "$venv/bin/python" -c 'import flowd, sys; print(sys.version.split()[0], flowd.__file__); assert flowd.__file__.startswith(sys.prefix)'
               "$venv/bin/python" -m pytest -q \
+                --ignore=tests/test_prove.py \
+                --ignore=tests/test_skill_setup.py \
                 --ignore=tests/test_examples.py \
                 --ignore=tests/test_native_files.py \
                 --ignore=tests/test_money_vectors.py \

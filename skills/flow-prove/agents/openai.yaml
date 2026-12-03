@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flow Prove"
+  short_description: "Run committed checks and seal a PR receipt"
+  default_prompt: "Use $flow-prove to verify the current commit and give me its receipt."

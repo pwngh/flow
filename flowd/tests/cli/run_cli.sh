@@ -99,6 +99,12 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 : > "$WORK/detail"
 
+if sh tests/cli/test_proof_dispatch.sh "$(pwd)/flowd" > "$WORK/detail" 2>&1; then
+    pass proof_dispatch
+else
+    fail proof_dispatch "installed proof commands did not dispatch"
+fi
+
 # Record the run every check below reads.
 if ! ./flowd run "$IR" --input "$INPUT" --trace-dir "$WORK/orig" \
         > "$WORK/out" 2> "$WORK/err"; then
