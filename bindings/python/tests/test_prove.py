@@ -34,9 +34,9 @@ def project(tmp_path):
     env = {**os.environ, "FLOW_HOME": str(tmp_path / "private home")}
     env.pop("FLOW_KEY", None)
 
-    def invoke(*args):
+    def invoke(*args, stdin=None):
         return subprocess.run([sys.executable, "-I", str(RUNNER), *args, "--repo", str(repo)],
-                              env=env, capture_output=True, text=True)
+                              env=env, capture_output=True, text=True, input=stdin)
 
     return repo, env, invoke
 
@@ -228,6 +228,118 @@ def test_markdown_keeps_failed_verdict(project):
     assert "Flow proof failed" in run.stdout
     assert " ms | 9 |" in run.stdout
     assert run.stdout.splitlines()[-1].startswith("<!-- flow-proof:v1 ")
+
+
+@pytest.mark.parametrize("exit_code,status", [(0, "passed"), (7, "failed")])
+def test_pr_body_verdicts_are_read_only(project, tmp_path, exit_code, status):
+    repo, _, invoke = project
+    # Exclusive creation makes a second execution observable.
+    marker = tmp_path / "first-run"
+    program = f"open({str(marker)!r}, 'x').close(); raise SystemExit({exit_code})"
+    commit_check(repo, ("test", [sys.executable, "-c", program]))
+    head = git(repo, "rev-parse", "HEAD")
+    run = invoke("prove", "--format", "markdown")
+    assert run.returncode == int(exit_code != 0)
+    marker.unlink()
+    body = "## Summary\n\nReview attached.\n\n" + run.stdout + "\nEnd of request.\n"
+    current = invoke("verify", "--pr-body", stdin=body)
+    assert current.returncode == 0, current.stderr
+    assert json.loads(current.stdout) == {"status": status, "head": head}
+    commit_check(repo, ("new-test", ["echo", "new policy"]))
+    stale = invoke("verify", "--pr-body", stdin=body)
+    assert stale.returncode == 0, stale.stderr
+    assert json.loads(stale.stdout) == {"status": "stale", "head": git(repo, "rev-parse", "HEAD"),
+                                        "receiptHead": head}
+    assert not marker.exists()
+
+
+def test_pr_body_pins_git_for_each_offline_read(project, monkeypatch):
+    from io import BytesIO
+    import runpy
+    import shutil
+
+    repo, env, _ = project
+    commit_check(repo, ("test", ["echo", "ok"]))
+    monkeypatch.setenv("FLOW_KEY", base64.b64encode(bytes(range(32))).decode())
+    runner = runpy.run_path(str(RUNNER))
+    binary = str(Path(shutil.which("git")).resolve())
+    original = subprocess.run
+    commands = []
+
+    def record(args, **kwargs):
+        commands.append(args[-1])
+        assert args[0] == binary
+        assert kwargs["env"]["GIT_NO_LAZY_FETCH"] == "1"
+        assert kwargs["env"]["GIT_ALLOW_PROTOCOL"] == ""
+        assert kwargs["env"]["GIT_OPTIONAL_LOCKS"] == "0"
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    def verify():
+        return runner["verify_pr_body"](str(repo), Path(env["FLOW_HOME"]), BytesIO(b"<!-- flow-proof:? -->"))
+
+    assert verify()["status"] == "invalid"
+    assert commands[:2] == ["--show-toplevel", "HEAD^{commit}"]
+    assert len(commands) == 3 and commands[2].endswith(":.flow/prove.json")
+    commands.clear()
+    for untrusted in ("bin/git", str(repo / "bin/git")):
+        monkeypatch.setattr(shutil, "which", lambda name: untrusted)
+        with pytest.raises(ValueError, match="trusted Git"):
+            verify()
+        assert not commands
+
+
+def test_pr_body_invalid_never_reports_an_unauthenticated_head(project):
+    import runpy
+
+    repo, env, invoke = project
+    key = bytes(range(32))
+    env["FLOW_KEY"] = base64.b64encode(key).decode()
+    commit_check(repo, ("test", ["echo", "ok"]))
+    run = invoke("prove", "--format", "markdown")
+    assert run.returncode == 0, run.stderr
+    runner = runpy.run_path(str(RUNNER))
+    doc = json.loads(runner["extract_pr_receipt"](run.stdout))
+    head = doc["proof"]["head"]
+
+    def modified_body(patch, *, sign):
+        proof = {**doc["proof"], **patch}
+        mac = runner["seal"](key, proof) if sign else doc["hmac_sha256"]
+        return runner["receipt_marker"](runner["canonical"]({"proof": proof, "hmac_sha256": mac}))
+
+    for body in ("", "a green check in prose"):
+        missing = invoke("verify", "--pr-body", stdin=body)
+        assert missing.returncode == 0, missing.stderr
+        assert json.loads(missing.stdout) == {"status": "missing", "head": head}
+    for body in ("<!-- flow-proof:v1 ?? -->", run.stdout + run.stdout,
+                 modified_body({"head": "f" * 40}, sign=False),
+                 modified_body({"head": "invalid object ID"}, sign=True),
+                 modified_body({"head": "f" * 40, "checks": []}, sign=True),
+                 modified_body({"head": "f" * 40, "checks": [{"name": "test"}]}, sign=True),
+                 modified_body({"head": "f" * 40, "policy_sha256": "bad"}, sign=True),
+                 modified_body({"head": "f" * 40, "status": "failed"}, sign=True),
+                 modified_body({"status": "failed"}, sign=True)):
+        result = invoke("verify", "--pr-body", stdin=body)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"status": "invalid", "head": head}
+    env["FLOW_KEY"] = base64.b64encode(os.urandom(32)).decode()
+    wrong_key = invoke("verify", "--pr-body", stdin=run.stdout)
+    assert wrong_key.returncode == 0
+    assert json.loads(wrong_key.stdout) == {"status": "invalid", "head": head}
+
+
+def test_pr_body_distinguishes_unusable_local_configuration(project):
+    repo, env, invoke = project
+    commit_check(repo, ("test", ["echo", "ok"]))
+    missing_key = invoke("verify", "--pr-body", stdin="no receipt")
+    assert missing_key.returncode == 2 and not missing_key.stdout
+    assert "no Flow verification key" in missing_key.stderr
+    assert not Path(env["FLOW_HOME"]).exists()
+    env["FLOW_KEY"] = base64.b64encode(bytes(range(32))).decode()
+    commit_check(repo)  # committed policy is present but unusable
+    invalid_policy = invoke("verify", "--pr-body", stdin="no receipt")
+    assert invalid_policy.returncode == 2 and not invalid_policy.stdout
+    assert "nonempty checks" in invalid_policy.stderr
 
 
 def test_signing_key_in_committed_settings_is_rejected_without_echo(project):
