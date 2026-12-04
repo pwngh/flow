@@ -32,6 +32,10 @@ if npx flow verify missing.json > /dev/null 2>&1; then
     exit 1
 fi
 
+# Resolve the ESM import from the installed tarball in this consumer project.
+cp "$root/scripts/test-js-consumer.mjs" .
+node test-js-consumer.mjs
+
 # Test Git-based npx resolution against the unpacked release in a local Git
 # remote. This exercises npm's inferred binary name without publishing.
 cd "$work"

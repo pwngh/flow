@@ -9,3 +9,7 @@ Ship proof as a standalone workflow. A builder can adopt it inside an existing s
 | 3 · Require proof in CI | Add receipt verification to the existing release-gate integration alongside its session-replay check. | The expected App posts on the current PR head, and protected policy rejects missing proof, stale heads, skipped required checks and invalid seals. |
 
 See the [engineering brief](TRANSFORMATION_BRIEF.md) for the evidence contract and CI trust boundary.
+
+Campaign #13, **Which commit passed?**, extends Slice 1 with the JavaScript `flow.prReceipt({ repo })` entry point. The host application previews or posts the Markdown. Teams can independently enable the Slice 3 [required check](../doc/guides/proof-gate.md).
+
+Campaign #05, **OnceOnly**, proposes reconciling an interrupted refund with its payment provider. A sealed check receipt cannot establish whether a remote processor applied a refund after its reply was lost. That proposal needs a separate owner and a provider-backed reconciliation contract before it can become a Flow work slice.

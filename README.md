@@ -16,6 +16,20 @@ Give the PR a sealed record of the commands, their exit codes and their output d
 
 </div>
 
+## Get a PR receipt from JavaScript
+
+Install once with `npm install github:pwngh/flow`. The proof runner needs Git, Python 3.10+, and a trusted checkout with its required commands committed in `.flow/prove.json`.
+
+```js
+import { flow } from '@pwngh/flow'
+
+// Inside your application's async PR handler
+const proof = await flow.prReceipt({ repo })
+return previewPullRequest({ body: prBody, proof })
+```
+
+Pass the path to the checkout as `repo`. Flow runs the committed checks and returns the complete Markdown block, including its signed receipt marker. A failed check returns a block showing the failure. A missing policy or another error that prevents proof rejects the promise. Your application owns `previewPullRequest` and decides where to put the block.
+
 ## Use Flow from the terminal
 
 From a project configured with Flow, check the environment and produce a PR receipt:
