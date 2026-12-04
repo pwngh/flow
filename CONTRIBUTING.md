@@ -39,7 +39,22 @@ flowd: fix memory leaks flagged by sanitize
 python: add flowd/contrib/mcp (flows served as MCP tools, trace and replay)
 ```
 
-Keep a pull request to one change. Say how you checked it.
+Keep a pull request to one change. Attach a Flow receipt for its latest head.
+The repository's `.flow/prove.json` runs the offline packaged CLI and
+JavaScript receipt tests. GitHub CI reports the other checks separately.
+
+From a trusted checkout of the committed PR head, run:
+
+```sh
+node ./bin/flow.js prove --format markdown
+```
+
+Paste the complete output, including its final HTML comment, into the PR
+description. Replace it after pushing a new commit. For an external
+contribution, a maintainer can generate the receipt after reviewing the code.
+Keep the signing key private. Anyone can read the table on GitHub. A verifier
+with the signer's key can authenticate it by running `npx --yes github:pwngh/flow
+verify --repo <PR-URL>`.
 
 ## Reporting a security problem
 

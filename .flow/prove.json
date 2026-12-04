@@ -1,0 +1,5 @@
+{
+  "checks": [
+    { "name": "public-receipts", "argv": ["sh", "scripts/test-npx.sh"] }
+  ]
+}
