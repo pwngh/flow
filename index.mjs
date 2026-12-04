@@ -22,10 +22,11 @@ async function prReceipt({ repo } = {}) {
 }
 
 async function verifyPrReceipt({ repo = '.', proof } = {}) {
-  if (typeof repo !== 'string' || !repo.length || typeof proof !== 'string') {
-    throw new TypeError('Pass the PR Markdown as proof and, optionally, a local Git checkout path as repo.');
+  if (typeof repo !== 'string' || !repo.length || (proof !== undefined && typeof proof !== 'string')) {
+    throw new TypeError('Use a checkout path or GitHub PR URL for repo and a Markdown string for proof.');
   }
-  const args = [cli, 'verify', `--repo=${repo}`, '--pr-body'];
+  const args = [cli, 'verify', `--repo=${repo}`];
+  if (proof !== undefined) args.push('--pr-body');
   const output = await new Promise((resolve, reject) => {
     const child = execFile(process.execPath, args, { encoding: 'utf8' }, (error, stdout, stderr) => {
       if (error) reject(new Error(stderr.trim() || error.message, { cause: error }));

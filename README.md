@@ -30,7 +30,16 @@ return previewPullRequest({ body: prBody, proof })
 
 Pass the path to the checkout as `repo`. Flow runs the committed checks and returns the complete Markdown block, including its signed receipt marker. A failed check returns a block showing the failure. A missing policy or another error that prevents proof rejects the promise. Your application owns `previewPullRequest` and decides where to put the block.
 
-To review a PR, check out its head commit and pass its description to the verifier:
+To review a GitHub PR, pass its URL. Flow reads the description, finds the receipt and checks it against the PR head.
+
+```js
+import { flow } from '@pwngh/flow'
+const verdict = await flow.verifyPrReceipt({ repo: 'https://github.com/OWNER/REPO/pull/42' })
+```
+
+This works from CI, a backend, or a worker with Node and Python 3.10+. The URL form needs network access to GitHub.com and no checkout. For a private PR, give the worker a read-only `GH_TOKEN` or `GITHUB_TOKEN` with pull-request and contents access. In a GitHub webhook, pass `event.pull_request.html_url` as `repo`. To check a description you already received, pass it as `proof`. A repository home page alone does not identify a PR.
+
+To verify offline, check out the PR head and pass its description:
 
 ```js
 const verdict = await flow.verifyPrReceipt({ proof: pullRequest.body })
@@ -45,7 +54,7 @@ const verdict = await flow.verifyPrReceipt({ proof: pullRequest.body })
 | `missing` | The description contains no Flow marker. |
 | `invalid` | The marker is malformed, duplicated, fails authentication, or contains inconsistent evidence. |
 
-`head` is the commit Flow checked against. Missing keys or unreadable checkout configuration reject the promise. In a merge gate, allow only `passed`.
+`head` is the commit Flow checked against. A body with no marker returns `missing`. Verifying evidence requires the signer's key and the committed policy. Missing credentials, unreadable configuration or an inaccessible PR reject the promise. An external process can also run `flowd verify --repo https://github.com/OWNER/REPO/pull/42` and read JSON. The helper checks the head policy. The [GitHub release gate](doc/guides/proof-gate.md) also enforces the protected base policy and posts a check.
 
 ## Use Flow from the terminal
 

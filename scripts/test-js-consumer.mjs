@@ -78,6 +78,8 @@ try {
   process.chdir(repo);
   assert.deepEqual(await flow.verifyPrReceipt({ proof: prBody }), { status: 'passed', head: passedHead });
   await assert.rejects(() => flow.verifyPrReceipt({}), /proof/i);
+  await assert.rejects(() => flow.verifyPrReceipt({ repo: 'https://github.com/pwngh/flow' }),
+                       /GitHub PR URL/i);
 } finally {
   process.chdir(consumerDir);
 }

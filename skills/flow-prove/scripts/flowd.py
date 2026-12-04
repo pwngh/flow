@@ -388,6 +388,109 @@ def verify_receipt(data, key, head, policy, *, logs_dir=None):
     return status
 
 
+def github_api_read(path, accept, limit):
+    import http.client
+
+    # HTTPSConnection only contacts this host and never follows redirects.
+    connection = http.client.HTTPSConnection("api.github.com", timeout=15)
+    headers = {"Accept": accept, "User-Agent": "flow-proof-verifier"}
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        if not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
+            raise ValueError("Invalid GitHub token format.")
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        connection.request("GET", path, headers=headers)
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f"GitHub returned HTTP {response.status}. Check PR access, "
+                             "the committed .flow/prove.json, and GH_TOKEN for private repositories.")
+        data = response.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("GitHub response exceeds the verification size limit.")
+        return data
+    except (OSError, http.client.HTTPException):
+        raise ValueError("Unable to read the GitHub pull request. Check network access and retry.") from None
+    finally:
+        connection.close()
+
+
+def github_policy_blob(repo, head):
+    # The Contents API follows symlinks. Walk Git objects so this reads
+    # the same bytes as git show HEAD:.flow/prove.json, including a link blob.
+    prefix = f"/repos/{repo}/git"
+    media = "application/vnd.github+json"
+    def object_id(value):
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+            raise ValueError("GitHub returned an invalid Git object ID for the proof policy.")
+        return value
+
+    try:
+        commit = decode(github_api_read(f"{prefix}/commits/{head}", media, 1024 * 1024))
+        sha = object_id(commit["tree"]["sha"])
+        for name, kind in ((".flow", "tree"), ("prove.json", "blob")):
+            tree = decode(github_api_read(f"{prefix}/trees/{sha}", media, 8 * 1024 * 1024))
+            if tree["truncated"] is not False:
+                raise ValueError("GitHub returned an incomplete tree for the committed proof policy.")
+            entry = next((row for row in tree["tree"] if row["path"] == name), None)
+            if entry is None or entry["type"] != kind:
+                raise ValueError(f"The PR head needs a committed {POLICY} policy.")
+            sha = object_id(entry["sha"])
+    except (KeyError, TypeError, RecursionError, json.JSONDecodeError):
+        raise ValueError("GitHub returned unexpected Git object metadata for the proof policy.") from None
+    return github_api_read(f"{prefix}/blobs/{sha}", "application/vnd.github.raw+json", 256 * 1024)
+
+
+def read_github_source(url, *, use_pr_body):
+    """Read PR metadata and provide a policy reader bound to the same head."""
+    from urllib.parse import urlsplit
+
+    guidance = "Use a GitHub PR URL such as https://github.com/OWNER/REPO/pull/123."
+    if not isinstance(url, str) or len(url) > 2048 or url != url.strip() or not url.isprintable():
+        raise ValueError(guidance)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise ValueError(guidance) from None
+    route = re.fullmatch(r"/([A-Za-z0-9_-]{1,100})/([A-Za-z0-9_.-]{1,100})/pull/([1-9][0-9]{0,17})/?",
+                         parts.path)
+    if (parts.scheme != "https" or parts.netloc.lower() != "github.com" or
+            not route or route[2] in (".", "..")):
+        raise ValueError(guidance)
+    repo = f"{route[1]}/{route[2]}"
+    number = int(route[3])
+
+    def pull():
+        data = github_api_read(f"/repos/{repo}/pulls/{number}", "application/vnd.github+json", 1024 * 1024)
+        try:
+            pr = decode(data)
+            head, base = pr["head"]["sha"], pr["base"]
+            body = "" if pr["body"] is None else pr["body"]
+            if (type(pr["number"]) is not int or pr["number"] != number
+                    or base["repo"]["full_name"].casefold() != repo.casefold()
+                    or not re.fullmatch(r"[0-9a-f]{40}", head)
+                    or not re.fullmatch(r"[0-9a-f]{40}", base["sha"])
+                    or not isinstance(base["ref"], str) or not isinstance(body, str)):
+                raise ValueError
+            return head, base["sha"], base["ref"], body
+        except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
+            raise ValueError("GitHub returned unexpected pull request metadata.") from None
+
+    metadata = pull()
+    head, _, _, body = metadata
+    # GitHub exposes fork PR commits in the base repository's PR references.
+    # The PR's source branch, repo URL and download URLs never become HTTP targets.
+    def read_policy():
+        return github_policy_blob(repo, head)
+
+    def revalidate():
+        latest = pull()
+        if latest[:3] != metadata[:3] or (use_pr_body and latest[3] != body):
+            raise ValueError("The GitHub pull request changed during verification. Retry with its current state.")
+
+    return head, read_policy, body, revalidate
+
+
 def verify(repo, home, receipt, check_logs):
     key = proof_key(home, create=False)
     root, head = repo_head(repo)
@@ -397,23 +500,44 @@ def verify(repo, home, receipt, check_logs):
     return {"status": status, "head": head, "receipt": str(receipt)}, int(status != "passed")
 
 
-def verify_pr_body(repo, home, stream):
+def pr_body_verdict(home, head, read_policy, body):
+    if isinstance(body, bytes):
+        try:
+            body = body.decode("utf-8")
+        except UnicodeDecodeError:
+            return {"status": "invalid", "head": head}
+    if "<!-- flow-proof:" not in body:
+        return {"status": "missing", "head": head}
+
+    # Presence is observable without a key. Authenticating a submitted block
+    # requires both the verifier's key and the policy at the inspected head.
     key = proof_key(home, create=False)
-    binary = trusted_git(repo)
-    root, head = repo_head(repo, offline=True, binary=binary)
-    policy = git(root, "show", f"{head}:{POLICY}", offline=True, binary=binary)
-    # Setup errors must surface even when the supplied body contains no proof.
+    policy = read_policy()
     parse_policy(policy)
     try:
-        body = stream.read().decode("utf-8")
-        if "<!-- flow-proof:" not in body:
-            return {"status": "missing", "head": head}
         status = verify_receipt(extract_pr_receipt(body), key, head, policy)
     except StaleReceipt as exc:
         return {"status": "stale", "head": head, "receiptHead": exc.receipt_head}
     except (ValueError, RecursionError):
         status = "invalid"
     return {"status": status, "head": head}
+
+
+def verify_pr_body(repo, home, stream=None):
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", repo):
+        head, read_policy, body, revalidate = read_github_source(repo, use_pr_body=stream is None)
+        verdict = pr_body_verdict(home, head, read_policy, body if stream is None else stream.read())
+        revalidate()
+        return verdict
+    if stream is None:
+        raise ValueError("a local checkout requires a receipt file or --pr-body with the proof Markdown on stdin; "
+                         "use --repo https://github.com/OWNER/REPO/pull/123 to read a PR body")
+    binary = trusted_git(repo)
+    root, head = repo_head(repo, offline=True, binary=binary)
+    def read_policy():
+        return git(root, "show", f"{head}:{POLICY}", offline=True, binary=binary)
+
+    return pr_body_verdict(home, head, read_policy, stream.read())
 
 
 def doctor_key(home, root):
@@ -566,10 +690,10 @@ def main():
     run.add_argument("--format", choices=("json", "markdown"), default="json",
                      help="emit JSON or a ready-to-paste PR body block")
     read = commands.add_parser("verify", help="verify a signed receipt for the current commit")
-    source = read.add_mutually_exclusive_group(required=True)
+    source = read.add_mutually_exclusive_group()
     source.add_argument("receipt", type=Path, nargs="?")
     source.add_argument("--pr-body", action="store_true", help="read Markdown on stdin and report its receipt verdict")
-    read.add_argument("--repo", type=Path, default=Path.cwd())
+    read.add_argument("--repo", default=".", help="checkout path or GitHub PR URL; a URL alone reads its live PR body")
     read.add_argument("--check-logs", action="store_true", help="also hash the adjacent private captures")
     args = parser.parse_args()
     home = Path(os.environ.get("FLOW_HOME") or Path.home() / ".flow").expanduser().absolute()
@@ -579,12 +703,12 @@ def main():
             result, code = doctor(args.repo, home)
         elif args.command == "prove":
             result, code = prove(args.repo, home, markdown=args.format == "markdown")
-        elif args.pr_body:
+        elif args.receipt is None:
             if args.check_logs:
                 read.error("--check-logs requires a receipt file")
-            result, code = verify_pr_body(args.repo, home, sys.stdin.buffer), 0
+            result, code = verify_pr_body(args.repo, home, sys.stdin.buffer if args.pr_body else None), 0
         else:
-            result, code = verify(args.repo, home, args.receipt, args.check_logs)
+            result, code = verify(Path(args.repo), home, args.receipt, args.check_logs)
     except (OSError, ValueError, RecursionError) as exc:
         print(f"flowd {args.command}: {exc}", file=sys.stderr)
         return 2
