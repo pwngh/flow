@@ -1,93 +1,116 @@
-# Verification for fleets of PR-writing agents
+# Verification for teams running PR-writing agents
 
-The first customer is a team whose PRs depend on a result from outside GitHub Actions, such as a device lab or a private integration environment. A writing agent opens the PR. A trusted worker observes the required check. The team's existing merge system consumes the result for the commit it is about to admit. Teams already enforcing every relevant check on the exact merge candidate have little reason to duplicate those runs in Flow.
+Start with a team that waits on a device lab or a private integration test before merging. An agent opens a PR. A trusted worker runs the check and signs the result. The team's merge tool checks which commit passed. Teams that already run all their required checks on the exact merge candidate can keep using those checks.
 
-## Starting point
+## What Flow does today
 
-- **Shipped.** `flow.prReceipt({ repo })` runs committed commands in a clean checkout and returns sealed Markdown, including when a check fails. `flow.verifyPrReceipt({ repo: prUrl })` reads the live PR, checks its head and verifies its receipt with the signer's HMAC key. The CLI, installed package and skill share a Python proof runner. The C workflow runtime has a separate execution path for its IR.
-- **Piloted on Flow PR #65.** The initial policy covers the packaged CLI and JavaScript receipt smoke test. A maintainer attached the first receipt to PR #65. Other CI jobs report their own results. This policy is small enough to run locally or in a trusted worker. [Flow's committed policy](../.flow/prove.json) · [First PR with a receipt](https://github.com/pwngh/flow/pull/65)
-- **Available to configure.** The existing App gate checks that the protected base and PR head have the same policy and verifies the receipt. On December 4, 2026, the Flow repository had no proof environment, no required branch checks and no auto-merge. A green local HMAC verification establishes what a holder of that key signed. Public readers can currently see the PR table. [Gate setup and trust model](../doc/guides/proof-gate.md)
-- **Proposed.** Every PR and rollout below is future work. Keep the developer interface to one call, whether it runs in CI, a webhook or a separate worker.
+`flow.prReceipt({ repo })` runs the committed checks in a clean checkout. It returns a signed Markdown receipt even when a check fails. Given a PR URL, the verifier reads the current description and checks the receipt against the PR head using the signer's HMAC key. The CLI, JavaScript package and skill use the same Python proof runner. The C runtime executes compiled Flow programs separately.
 
 ```js
 import { flow } from '@pwngh/flow'
 const { status, head } = await flow.verifyPrReceipt({ repo: prUrl })
 ```
 
-### A pilot that can disprove the idea
+Flow's own receipt covers the packaged CLI and JavaScript receipt smoke test. A maintainer attached the first one to PR #65. The other CI jobs report their results separately. [Committed policy](../.flow/prove.json) · [Receipt on PR #65](https://github.com/pwngh/flow/pull/65)
 
-Pick one repository, one external check and one team that already has to chase its result. Before changing merge rules, measure manual requests for evidence and time from head push to usable result. Pilot for two weeks or 30 eligible PR heads, whichever yields enough examples of pushes and retries. A suggested go/no-go bar is at least 90% of eligible heads receiving an authoritative result without a manual handoff, zero stale or unauthorized results accepted, and fewer manual requests per PR than at baseline. Record the actual sample size. A simulated fleet can exercise races. Report its numbers separately from team adoption.
+The GitHub App checks the receipt and compares the PR's policy with the protected base policy. Anyone can read the table on a public PR. Authenticating the HMAC requires the signer's key. As of December 4, 2026, Flow's repository had no proof environment, required branch checks or auto-merge. [Gate setup and trust model](../doc/guides/proof-gate.md)
 
-## Ordered PRs
+## Pilot
 
-### 1. Make the existing verdict usable in shell automation
+Choose one repository and one external check whose results the team has to request by hand. Count those requests per PR. Measure how long the team waits between a push and a usable result.
 
-**Outcome.** A script can run `flow verify --require-pass --repo "$PR_URL"`. Exit 0 means authenticated pass, 1 means a completed non-passing verdict, and 2 means verification could not complete. JSON remains available for decisions. Existing JS calls and default PR-verification exit behavior keep their contracts. The receipt-file CLI retains its existing exit codes.
+Use two weeks or 30 eligible PR heads as the pilot window. Pick the window that captures enough pushes and retries, and report how many heads it covered. Continue if at least 90% of eligible heads receive a trusted result without a manual handoff, the merge tool accepts zero stale or unauthorized results, and manual requests per PR fall below baseline. Report simulated concurrency tests separately from results on the team's PRs.
 
-**Change.** Add the option to the PR modes in `skills/flow-prove/scripts/flowd.py`. Check forwarding in `bin/flow.js`, `flowd/src/main.c` and the Python CLI. Show the opt-in command and exit table in the README, `doc/man1/flowd.1` and the prove skill. The option applies the verifier's current trust rules. Requiring a protected base policy is the App gate's job.
+## Proposed PRs
 
-**Proof.** Run an installed-package subprocess for passed, failed, missing, stale, tampered and unreachable cases. Assert stdout, stderr and exit codes with and without the flag. Exercise the local checkout and URL paths through their normal entry points. Extend `scripts/test-npx.sh`, `bindings/python/tests/test_prove.py` and `test_pr_source.py`.
+Each proposal uses the same JavaScript call in CI jobs, webhooks and external workers.
 
-### 2. Give the App's check a verifiable identity and evidence link
+### 1. Add `--require-pass` for shell scripts
 
-**Outcome.** A consumer can identify exactly which PR, revision, policy and receipt an App evaluated. The published result distinguishes a signed failing test from missing evidence and unavailable infrastructure.
+With `flow verify --require-pass --repo "$PR_URL"`, a script can use the exit code to decide whether to continue.
 
-**Change.** In `bindings/python/flowd/check/receipt.py`, scope each check to repository identity, PR number and head at creation. At completion publish a versioned decision with the protected policy digest, digest of the decoded receipt envelope, verdict, and safe failed check names/exit codes. Use GitHub's App ID and check ID as the publisher and result identity. Store a link to access-controlled diagnostics when available. Use one exact Git blob reader for head and base policy across the App and URL paths. Today the App uses the Contents API and the URL verifier walks Git objects. Only an authenticated pass receives a success conclusion. Use a failure or a pending retry for other outcomes. GitHub can admit skipped and neutral required checks, so exclude those conclusions from a denying gate. Document the required App permissions. [GitHub Check Runs API](https://docs.github.com/en/rest/checks/runs)
-
-**Proof.** Extend `bindings/python/tests/check/test_proof_receipt.py` and `test_pr_source.py`. Cover symlink policy bytes, two PRs sharing a head, a body edit on the same head, a moved base policy, a fork and a pending retry after a green result. Authenticate before publishing any failed-check details. A generic gate failure cannot be reported as a test failure.
-
-### 3. Let a clean machine verify an enrolled public PR by URL
-
-**Outcome.** The existing one-line JS or CLI call can return an App-verified verdict with its source and a GitHub check link. A public reader needs no signing secret. Private readers need repository read access including checks. A trusted public App result is an online assertion by that App.
-
-**Change.** Enroll the expected numeric App ID through maintainer-controlled base configuration. Read it independently of the PR body and candidate head. An explicit `FLOW_KEY` selects HMAC verification and a wrong key stays a failed authentication. For enrolled URLs with no explicit key, use the expected App. Local/offline and unenrolled HMAC verification retain their existing behavior. Match repo, PR, head, policy and actual receipt digest. Prefer the current attempt for that PR, including pending attempts. Reread current metadata before returning. A pending check or service outage produces an actionable unavailable result that cannot pass a gate. A caller supplying `proof` asks about those exact bytes. Preserve current verdict meanings and document additive provenance fields in `index.d.mts`.
-
-**Proof.** Extend the transport and installed-consumer tests. From an empty home, verify a real enrolled public PR without credentials. Reject a matching check name from another App, another PR sharing the head, a replaced marker, a newer failing or pending attempt and a changed policy. Test private access separately. The README may claim keyless verification after the live public test passes.
-
-### 4. Produce trustworthy results from an isolated worker
-
-**Outcome.** One external integration check runs against the requested head. The worker can return an authenticated failed test as well as a pass. Timeout, cancellation or worker loss leaves the run unavailable.
-
-**Change.** Build one reference adapter for the pilot's existing CI or lab worker. Select the policy, observer, external test harness and pass criteria from immutable, trusted configuration. For a required external check, pin the evaluator outside the candidate checkout or protect its contents independently. Candidate fixtures and project code are inputs to that evaluator. The current smoke receipt records execution of a repository-owned test script, whose assertions remain subject to review. Verify the immutable checkout SHA before execution. Run candidate commands in a disposable, bounded environment. Keep signing and App credentials in a separate trust domain. The trusted observer records the actual argv, exit, duration and stream digests and passes these observations through an authenticated channel to the signer. Start with the current receipt format and reuse the logic in `prove`, `observe` and `verify_receipt`. A collector that can only read a CI status can identify that status as CI evidence. It cannot assert transcript digests for commands it did not observe.
-
-**Proof.** Test one genuine red and green external run. Fixtures change a result file, replace a repository-owned test entry point with an immediate successful exit, report their own pass, spawn a long-running child, and drop the connection. Replacing the entry point must leave the protected external evaluator in control of the decision. Only the observer's completed observations may be sealed. Verify worker teardown, secret isolation and private log access. Choose and document the specific isolation backend before enabling unattended signing.
-
-### 5. Attach and refresh evidence automatically on every new head
-
-**Outcome.** Opening a PR or pushing a new commit schedules verification using the customer's existing event system. Writing agents receive a check name, failed exit code and a run link they can use to repair the change. Maintainers stop copying Markdown by hand.
-
-**Change.** Reuse the existing PR event and per-PR concurrency pattern in `actions/release-gate/receipt-workflow.yml`. A publisher with narrowly scoped write access owns one evidence location per PR. Use a versioned App-owned check output or artifact, linked from the PR, for managed publication. A host creating a PR can still include the full Markdown in its initial description. Select the authoritative source in protected enrollment configuration. In body mode the current body marker is authoritative. In managed mode the URL reader checks the App-owned envelope, retrievable with the same GitHub read access as the verdict, and reports its source. On migration, surface a stale or conflicting legacy body as a separate diagnostic and preserve human text. An explicit `proof` always asks about the exact supplied envelope. It cannot inherit a different managed result. Avoid read-modify-write of human prose where the host offers no atomic conditional update. Re-read head before publication and verification. Coalesce duplicate deliveries for the same identity and route retry/cancellation through the existing runner.
-
-**Proof.** Push B while A is running. Finish A last, deliver B twice, and edit the human description during publication. The PR retains that edit and one authoritative result for B. A failed B stays failed. Retrying attachment after a lost response creates no duplicate visible evidence. Migrate a PR with a manual receipt for A to managed evidence for B. On a clean machine, the URL returns B with App provenance and identifies the outdated body. Explicit verification of A reports its own outcome. Run this against a disposable GitHub PR as well as event-order fixtures. Keep `pull_request_target` verification code pinned and privileged processes separate from candidate execution. [GitHub event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
-
-### 6. Pilot a required gate and measure the cost of each decision
-
-**Outcome.** On an enrolled repository an agent can submit a PR and the platform can block or admit its head using the expected App. A maintainer can diagnose a held PR from the check link.
-
-**Change.** Add an operator recipe to `doc/guides/proof-gate.md` and update the pinned workflow template. Record the pilot baseline from day one. Count eligible and automatically verified distinct heads, manual attachments, stale results rejected, time to verdict (median and p95), time spent waiting for a worker, retries and infrastructure failures. Use check runs and provider timestamps for the first report. Require no dashboard or orchestration service. Define who can change protected policy, rotate the key, approve an exceptional merge or roll back the rule. Reconcile commit attribution with the repository's merge method before protecting a branch that previously rewrote merge metadata.
-
-**Proof and rollout.** Start advisory. Demonstrate live pass, failing check, tamper, missing receipt, allowed policy update and rollback on a disposable branch or repository. Exercise concurrent PRs, two PRs sharing one SHA, replacement of a body after success, an older green result during a retry, and the expected-App restriction. Native branch protection gates the commit, so both PRs may share that green check. If admission requires PR-specific evidence, the merge controller must also verify the current PR and receipt at admission and submit the expected head SHA. Body edits and the final merge are separate operations. Use immutable App-managed evidence for that rule. [GitHub required check behavior](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks) The owner can then enable required checks and branch freshness. Treat App installation, keys, branch rules and queue access as deployment decisions requiring owner authority. On Flow's personal-account repository, pilot the required check and branch freshness when configured. GitHub's native merge queue is offered on eligible organization repositories. [GitHub merge queue eligibility](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
-
-### 7. Verify combined changes for teams using a merge queue
-
-**Outcome.** An eligible team's queue gets evidence about the combined commit it plans to merge. A pass for an individual PR describes that PR's head only.
-
-**Change.** Add a distinct `merge_group: checks_requested` handler and subject type. Stage the exact merge-group head and approved base policy. Publish the required check on the group SHA. Keep PR and group receipts identifiable and separate. When GitHub rebuilds or removes a group, accept evidence only for the new active subject. Retain native CI for tests it already owns. Ordinary `pull_request` CI can test GitHub's synthetic merge ref, so record the actual checked-out SHA for every producer. [GitHub merge-group events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group)
-
-**Proof.** On an eligible pilot, make each of two PRs pass alone and the combined candidate fail. The queue holds the group. Replace one commit, rebuild the group, and demonstrate a fresh passing result on its new SHA. Until this live test is possible, label merge-group support experimental.
-
-## Alignment is a release criterion for every PR
-
-| Surface | Evidence required in the same PR as the behavior |
+| Exit | Meaning |
 |---|---|
-| Shipped vs proposed | README quick start and command table describe released behavior. Move a roadmap item to shipped only with its merged PR, tested example and any required operator configuration. Keep `docs/PIVOT_PLAN.md` as the delivery index. |
-| Interface | Compare CLI parser and `--help`, native/Python/Node forwarding, `index.mjs` and `index.d.mts`. Execute the README command from an installed package outside the source tree. Compile the documented JS/TS call when its types change. |
-| Agent and contributor instructions | Update `skills/flow-prove/SKILL.md`, `skills/flow-setup/SKILL.md`, plugin commands, PR template or `CONTRIBUTING.md` when the corresponding human step changes. Remove manual attachment instructions for enrolled automated producers while retaining the manual path for other repos. |
-| Runtime, operators and policy | Keep `doc/man1/flowd.1`, the gate guide, the shipped Action, workflow template, checked-in policy and actual repository settings consistent. Show whether a check is available, deployed or required. Match each test, trust and permission claim to concrete evidence. |
-| Test and example drift | Reuse `sh scripts/test-npx.sh`, the focused Python proof and gate suites, and `mandoc -Tlint doc/man1/flowd.1`. Add a focused executable example when a public flag, verdict field or workflow changes. Test the packaged entry point. Inspect GitHub's current checks/settings before claiming enforcement. |
+| 0 | Flow authenticated a passing receipt. |
+| 1 | Flow returned a verdict other than `passed`. |
+| 2 | Flow could not complete verification. |
 
-## Decisions to revisit after the pilot
+Keep the JSON verdict. Add the flag to the PR verification modes in `skills/flow-prove/scripts/flowd.py`. Preserve the defaults for JavaScript, the CLI and receipt files. The App still checks the protected base policy.
 
-- **Reusable work.** Deduplicate duplicate delivery and publication for the identical repo, subject, policy, trust scope and worker context. Cache ordinary dependencies. Any proposal to reuse a previous test result needs an explicit environment identity, suitable freshness rules and measurements of wasted runs. Receipt v1 has no portable runner/environment identity or expiry.
-- **Independent offline verification.** If customers need third parties to authenticate receipts away from GitHub, design a versioned public-key or platform attestation format with a trusted issuer, key rotation and explicit compatibility. The online App check solves a different deployment need and can ship first.
-- **Expansion.** Add a second lab or provider after the pilot shows adoption and operational value. Agents continue using their own PR clients, task allocation and merge tools. Flow provides the evidence those tools consume.
+Check argument forwarding in `bin/flow.js`, `flowd/src/main.c` and the Python CLI. Document the flag and exit codes in the README, `doc/man1/flowd.1` and the prove skill.
+
+**Test.** Run the installed CLI against a local checkout and a PR URL. Check stdout, stderr and exit codes with and without the flag for passing, failing, missing, stale and tampered receipts, and for an unreachable source. Extend `scripts/test-npx.sh`, `bindings/python/tests/test_prove.py` and `bindings/python/tests/test_pr_source.py`.
+
+### 2. Record what the GitHub App verified
+
+When the App creates a check, record the repository, PR number and head SHA. When it completes the check, publish a versioned result with the protected policy digest, the digest of the decoded receipt envelope and the verdict. The GitHub App ID identifies the publisher. The check run ID identifies the result.
+
+Publish failed check names and exit codes only after authenticating the receipt. Link to private diagnostics where available. Distinguish a test that ran and failed from a missing receipt or an unavailable worker. Return GitHub's success conclusion only for an authenticated pass. For other outcomes, report a failure or leave a retry pending. GitHub can accept skipped or neutral required checks. [GitHub Check Runs API](https://docs.github.com/en/rest/checks/runs)
+
+Update `bindings/python/flowd/check/receipt.py` and document the App permissions. The App currently reads policies through GitHub's Contents API. Use the URL verifier's Git blob reader for both the head and base so both verifiers see the exact committed bytes.
+
+**Test.** Cover a symlinked policy, a fork, two PRs sharing a head, a description edit on the same head, a changed base policy and a pending retry after a pass. Extend `bindings/python/tests/check/test_proof_receipt.py` and `bindings/python/tests/test_pr_source.py`.
+
+### 3. Verify a public PR by URL without a signing key
+
+For enrolled public repositories, the existing URL call should return the trusted App's verdict and a link to its check. This requires a connection to GitHub. Private repositories also require permission to read the repository and its checks.
+
+A maintainer pins the numeric App ID in the protected base configuration. If the caller sets `FLOW_KEY`, verify the HMAC. A wrong key fails authentication. Otherwise, use the expected App for enrolled PR URLs. Keep the current HMAC behavior for local checkouts and unenrolled repositories.
+
+Match the repository, PR, head, policy and receipt digest against the current attempt from that App. Read the PR metadata again before returning. A pending retry or a service outage must report why verification is unavailable and block a pass. When the caller supplies `proof`, verify those exact bytes. Keep the existing verdict meanings and declare the new source and check link fields in `index.d.mts`.
+
+**Test.** Verify a real enrolled public PR from an empty home directory without credentials. Test private access separately. The transport and installed-package tests must reject a check from another App with the same check name, another PR on the same SHA, a replaced receipt marker and a changed policy. A newer pending or failing check must supersede an older pass. Document verification without a signing key in the README after the public test passes.
+
+### 4. Run an external check on an isolated worker
+
+Connect one check in the pilot team's CI system or device lab. Pin the policy, observer, test program and pass criteria in trusted configuration. Keep the test program outside the PR checkout or protect it separately. The PR supplies the project code and fixtures. Flow's own smoke test lives in the repository, so reviewers still need to read changes to its assertions.
+
+Before running a check, the worker verifies that the checkout matches the requested SHA. It runs the commands in a disposable environment with resource limits and no access to signing or App credentials. The observer records the arguments, exit code, duration and digests of stdout and stderr. It sends those observations to the signer over an authenticated connection. Reuse `prove`, `observe`, `verify_receipt` and the current receipt format. If a provider exposes only a CI status, report that status. Output digests require access to the output.
+
+**Test.** Sign a passing run and a failing run. Simulate a PR that edits the result file, replaces its test script with `exit 0`, or reports its own pass. In each case the external test program decides the result. Spawn a long-running child, cancel a run, and drop the worker connection. The signer accepts only complete observations. A timeout, cancellation or lost worker leaves the result unavailable. Check that the worker cleans up child processes, protects credentials and restricts access to logs. Document the isolation backend before enabling unattended signing.
+
+### 5. Publish a receipt when the PR head changes
+
+Use the team's existing event system to schedule a check when a PR opens or its head changes. Reuse the per-PR concurrency settings in `actions/release-gate/receipt-workflow.yml`. Read the head again before publishing and verifying. Combine duplicate events for the same run and let the existing runner handle retries and cancellations. Pin the `pull_request_target` verification code and run privileged processes separately from PR code. [GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
+
+Choose the receipt source in protected repository configuration. In body mode, the host can include the Markdown when it opens the PR, and the verifier reads the marker in the current description. In managed mode, a publisher with limited write access updates one App-owned check output or artifact per PR. The PR links to that versioned record. Anyone with permission to read the verdict must also be able to read its receipt. On failure, give the authoring agent the check name, exit code and run link.
+
+When a repository switches to managed mode, report the App as the source. Flag an outdated or conflicting body marker separately. Preserve the author's text. If the host cannot condition a description update on the version it read, leave the description alone. When a caller passes `proof`, verify the exact receipt it supplied.
+
+**Test.** Push commit B while A is running. Deliver B's event twice, finish A last, and edit the description while the publisher is working. The PR must retain the edit and show one current result for B, including when B fails. Retry publication after a lost response and check for duplicates. Switch a PR with a manual receipt for A to a managed receipt for B. From a clean machine, verify that the URL returns B, identifies the App and flags the old marker. Passing A's receipt explicitly must produce the verdict for that receipt. Run these cases with event fixtures and on a disposable GitHub PR.
+
+### 6. Measure the gate before requiring it
+
+Start with an advisory App check. Give maintainers a check link that explains why a PR is waiting. Update `doc/guides/proof-gate.md` and the pinned workflow template. Name the people authorized to install the App, manage keys and queue access, change protected policy, allow an exceptional merge or roll back the branch rule. Before protecting a branch that has relied on rewriting merge metadata, confirm that the merge method records the intended author and committer.
+
+From the first day, count distinct eligible heads and how many received an automatic verdict. Count manual attachments, stale results rejected, retries and infrastructure failures. Use check runs and provider timestamps to report worker wait time and the median and 95th percentile time to a verdict. The first report needs no new service.
+
+**Test.** On a disposable branch or repository, submit a passing receipt, a failed check, a tampered receipt and a missing receipt. Test an authorized policy update and rollback. Run concurrent PRs, including two with the same head SHA. Replace the body after a pass, then start a retry while the old pass is visible. Confirm that only the expected App can satisfy the rule.
+
+GitHub attaches required checks to a commit. Two PRs sharing a SHA can share that check. A team requiring evidence for a specific PR needs its merge controller to verify the current PR and its immutable App-managed receipt immediately before merging and submit the expected head SHA. Someone can edit a PR description between verification and merge. [GitHub required check behavior](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
+After the trial, the owner can require the check and require branches to be up to date. Flow can pilot those rules on its personal-account repository. Testing GitHub's native merge queue requires an eligible organization repository. [GitHub merge queue eligibility](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
+
+### 7. Check the commit the merge queue will merge
+
+Handle `merge_group: checks_requested` on eligible repositories. Check out the merge group's head, run the approved base policy and publish the required check on that SHA. Identify the merge group in the receipt so readers can distinguish it from a receipt for a single PR. When GitHub removes or rebuilds a group, accept receipts only for an active group at its current SHA. Keep the tests that native CI already runs. Record the SHA each producer checked out, since `pull_request` jobs can run on GitHub's synthetic merge ref. [GitHub merge-group events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group)
+
+**Test.** In a live queue, submit two PRs that pass alone and fail together. Confirm the queue holds the group. Replace one commit, rebuild the group and verify that a fresh check passes on the new SHA. Mark merge-group support experimental until this test passes.
+
+## What to check in each PR
+
+Update the code, examples and instructions in the PR that changes the behavior.
+
+| When a PR changes | What to check |
+|---|---|
+| A released feature | Update the README quick start and command table. Mark the feature as shipped in the roadmap once you can link its merged PR, run the example and list any setup the operator needs. Keep the links in `docs/PIVOT_PLAN.md` current. |
+| A CLI option or JavaScript call | Compare the parser with `--help`. Check how the native, Python and Node entry points forward arguments. Check `index.mjs` against `index.d.mts`. Run the README example with the installed package outside the source tree. Type-check the example when its types change. |
+| How a contributor attaches a receipt | Update the affected instructions in `skills/flow-prove/SKILL.md`, `skills/flow-setup/SKILL.md`, the plugin commands, the PR template and `CONTRIBUTING.md`. Tell contributors when the worker attaches the receipt. Keep the manual steps for repositories that need them. |
+| How a repository verifies a receipt | Check `doc/man1/flowd.1` and the gate guide against the released Action, workflow template and committed policy. Check the live GitHub settings before saying a repository runs or requires a check. Verify which tests ran, who signed the result and which permissions the App uses. |
+| A public flag, verdict field or workflow | Add an executable example. Run `sh scripts/test-npx.sh` against the packaged CLI, the relevant Python proof and gate tests, and `mandoc -Tlint doc/man1/flowd.1`. |
+
+## After the pilot
+
+- Combine repeat deliveries and publish one result when the repository, commit, policy, signer trust scope and worker environment match. Cache dependencies between runs. Before reusing an old result, measure how many reruns it would save and define how to identify the environment and when the result expires. Receipt v1 omits the runner identity, environment identity and expiration time.
+- Ship online verification through the App first. If third parties need to verify receipts offline, design a versioned public-key signature or platform attestation. Specify the trusted issuer, key rotation and which receipt versions each verifier accepts.
+- Add a second lab or provider once a team uses the first and the pilot shows fewer manual requests for evidence. Teams keep their existing tools for assigning work, opening PRs and merging commits. Those tools read Flow's verdict.

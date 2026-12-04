@@ -233,8 +233,8 @@ flowchart LR
 | `flowd doctor [--repo PATH]` | Checks HEAD, the proof policy, private key storage, and available skill installations. |
 | `flowd prove [--repo PATH]` | Executes the committed proof policy and seals a receipt. |
 | `flowd verify RECEIPT [--repo PATH]` | Checks the receipt seal and required checks against HEAD. |
-| `flowd verify --repo PR_URL` | Reads the PR description from GitHub and returns its receipt verdict and head SHA. Authenticating a receipt requires the signer’s key. |
-| `flowd verify --pr-body [--repo PATH]` | Reads a PR description on stdin and checks it against the checkout. |
+| `flowd verify --repo PR_URL` | Reads the GitHub PR description and returns the verdict and head SHA. Flow needs the signer's key to authenticate a receipt. |
+| `flowd verify --pr-body [--repo PATH]` | Reads a PR description from stdin and verifies its receipt against the checkout's HEAD. |
 | `flowc file.flow -o file.ir.json` | Compiles a flow to IR. |
 | `flowd run file.ir.json [--flow NAME] [--input JSON] [--trace-dir DIR]` | Runs a flow with stub tools and writes a trace. |
 | `flowd trace <trace_dir> [--json]` | Prints one recorded run: its totals, then every step with its inputs and output. |
@@ -257,7 +257,7 @@ With `--model`, `flowd rerun` and `flowd eval` run the model steps again on anot
 
 ## Docs
 
-The [agent fleet delivery plan](docs/AGENT_FLEET_PLAN.md) describes proposed work for teams running many PR-writing agents.
+The [agent fleet plan](docs/AGENT_FLEET_PLAN.md) proposes how teams can verify checks that run outside GitHub Actions.
 
 | | |
 |---|---|
