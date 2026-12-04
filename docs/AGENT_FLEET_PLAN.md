@@ -1,6 +1,6 @@
 # Verification for teams running PR-writing agents
 
-Start with a team that waits on a device lab or a private integration test before merging. An agent opens a PR. A trusted worker runs the check and signs the result. The team's merge tool checks which commit passed. Teams that already run all their required checks on the exact merge candidate can keep using those checks.
+An agent opens a PR that needs a device lab test or a private integration test. A trusted worker runs the test and signs the result. Before merging, the team's merge tool checks which commit the receipt covers. Teams that already run all their required checks on the exact merge candidate can keep using those checks.
 
 ## What Flow does today
 
@@ -19,13 +19,19 @@ The GitHub App checks the receipt and compares the PR's policy with the protecte
 
 Choose one repository and one external check whose results the team has to request by hand. Count those requests per PR. Measure how long the team waits between a push and a usable result.
 
-Use two weeks or 30 eligible PR heads as the pilot window. Pick the window that captures enough pushes and retries, and report how many heads it covered. Continue if at least 90% of eligible heads receive a trusted result without a manual handoff, the merge tool accepts zero stale or unauthorized results, and manual requests per PR fall below baseline. Report simulated concurrency tests separately from results on the team's PRs.
+Run the pilot for two weeks or 30 eligible PR heads. Choose the period that gives the team enough pushes and retries to measure. Report how many heads it covered. Continue when the pilot meets all three criteria.
+
+- At least 90% of eligible heads receive a trusted result without a manual handoff.
+- The merge tool accepts zero stale or unauthorized results.
+- Manual requests per PR fall below baseline.
+
+Report simulated concurrency tests separately from results on the team's PRs.
 
 The [product paths plan](PRODUCT_PATHS_PLAN.md) lists prerequisite CLI and skill changes and proposals for teams using the language or session tools.
 
 ## Proposed PRs
 
-Each proposal uses the same JavaScript call in CI jobs, webhooks and external workers.
+CI jobs, webhook handlers and external workers can all call `flow.verifyPrReceipt({ repo: prUrl })`.
 
 ### 1. Add `--require-pass` for shell scripts
 
@@ -49,7 +55,7 @@ When the App creates a check, record the repository, PR number and head SHA. Whe
 
 Publish failed check names and exit codes only after authenticating the receipt. Link to private diagnostics where available. Distinguish a test that ran and failed from a missing receipt or an unavailable worker. Return GitHub's success conclusion only for an authenticated pass. For other outcomes, report a failure or leave a retry pending. GitHub can accept skipped or neutral required checks. [GitHub Check Runs API](https://docs.github.com/en/rest/checks/runs)
 
-Update `bindings/python/flowd/check/receipt.py` and document the App permissions. The App currently reads policies through GitHub's Contents API. Use the URL verifier's Git blob reader for both the head and base so both verifiers see the exact committed bytes.
+Update `bindings/python/flowd/check/receipt.py` and document the App permissions. The App currently reads policies through GitHub's Contents API. Read the head and base policies with the URL verifier's Git blob reader. Both verifiers will then check the same committed bytes.
 
 **Test.** Cover a symlinked policy, a fork, two PRs sharing a head, a description edit on the same head, a changed base policy and a pending retry after a pass. Extend `bindings/python/tests/check/test_proof_receipt.py` and `bindings/python/tests/test_pr_source.py`.
 
@@ -83,13 +89,13 @@ When a repository switches to managed mode, report the App as the source. Flag a
 
 ### 6. Measure the gate before requiring it
 
-Start with an advisory App check. Give maintainers a check link that explains why a PR is waiting. Update `doc/guides/proof-gate.md` and the pinned workflow template. Name the people authorized to install the App, manage keys and queue access, change protected policy, allow an exceptional merge or roll back the branch rule. Before protecting a branch that has relied on rewriting merge metadata, confirm that the merge method records the intended author and committer.
+Start with an advisory App check. Give maintainers a check link that explains why a PR is waiting. Update `doc/guides/proof-gate.md` and the pinned workflow template. Name the people authorized to install the App, manage keys and queue access, change protected policy, allow an exceptional merge or roll back the branch rule. If the team has rewritten merge metadata to correct attribution, check the author and committer its merge method records before enabling branch protection.
 
 From the first day, count distinct eligible heads and how many received an automatic verdict. Count manual attachments, stale results rejected, retries and infrastructure failures. Use check runs and provider timestamps to report worker wait time and the median and 95th percentile time to a verdict. The first report needs no new service.
 
 **Test.** On a disposable branch or repository, submit a passing receipt, a failed check, a tampered receipt and a missing receipt. Test an authorized policy update and rollback. Run concurrent PRs, including two with the same head SHA. Replace the body after a pass, then start a retry while the old pass is visible. Confirm that only the expected App can satisfy the rule.
 
-GitHub attaches required checks to a commit. Two PRs sharing a SHA can share that check. A team requiring evidence for a specific PR needs its merge controller to verify the current PR and its immutable App-managed receipt immediately before merging and submit the expected head SHA. Someone can edit a PR description between verification and merge. [GitHub required check behavior](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+GitHub attaches required checks to a commit. Two PRs sharing a SHA can share that check. Someone can edit a PR description between verification and merge. If the team requires evidence for a specific PR, its merge controller must verify that PR and its immutable App-managed receipt immediately before merging. It must also send the expected head SHA with the merge request. [GitHub required check behavior](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 
 After the trial, the owner can require the check and require branches to be up to date. Flow can pilot those rules on its personal-account repository. Testing GitHub's native merge queue requires an eligible organization repository. [GitHub merge queue eligibility](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
 

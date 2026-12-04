@@ -85,12 +85,12 @@ the record that call wrote: `<trace_dir>/<flow>/<execution_id>`.
 
 ## Serve the `model()` tools with Claude — no adapter code
 
-The source install below includes the Anthropic SDK through the `replay` extra. For the provider alone, use the `anthropic` extra. [Install and test](#install--test)
+The source install includes the Anthropic SDK through the `replay` extra.
+If you only need the provider, install the `anthropic` extra. [Install and test](#install--test)
 
-The `assess_risk` heuristic above is a fallback. Register the bundled provider
-and the same flow runs that step against Claude — which derives its
-structured-output schema *from the IR's declared `RiskDecision` type*, so it
-can't hand back a malformed value, and reports tokens/cost into the trace:
+Register the provider to run `assess_risk` with Claude. Without a provider,
+the host runs its local underwriting rule. The provider asks Claude for a
+structured response using the `RiskDecision` type declared in the IR.
 
 ```python
 from flowd import secret_redactor
@@ -100,11 +100,11 @@ rt.set_redactor(secret_redactor())                       # keep key-shaped bytes
 rt.register_provider(anthropic_provider("onboarding.ir.json"))
 ```
 
-Two lines, no `async` plumbing. The credential lives in the provider (the SDK
-reads `ANTHROPIC_API_KEY` from the environment), never in flow inputs.
-`json_schema_for(ir, type)` exposes the schema derivation on its own.
+The SDK reads `ANTHROPIC_API_KEY` from the environment. To inspect the schema,
+call `json_schema_for(ir, type)`. This provider reports input and output token
+counts in the trace and sets `cost_cents` to zero.
 
-Cap what a run may spend:
+To set run limits:
 
 ```python
 rt.set_budget(tokens=50_000, cost_cents=200)
@@ -113,9 +113,8 @@ rt.set_budget(tokens=50_000, cost_cents=200)
 When a model call pushes a run's total past a limit, the run stops at that call
 and raises `FlowdError` with code `R161`. No later step runs, and `try ... else`
 does not catch it. The trace keeps that call's usage. Tokens and cost are
-counted from providers that report them, like the one above, and time is
-measured for every provider call; a model method on your class counts toward
-none of them.
+counted from providers that report them. The runtime measures time for every
+provider call. A model method on your class counts toward none of these limits.
 
 ## Replay a past decision against a new model, and diff
 
@@ -198,17 +197,18 @@ suspended run (`webhook_resume.py`) — plus the operational model and its limit
 ## Serve a flow to MCP clients
 
 `flowd.contrib.mcp` turns a Flow program into a Model Context Protocol server.
-Every flow becomes one tool, and nothing about the tool is written by hand: the
-input schema comes from the flow's declared input type, the output schema from
-its output type, and `readOnlyHint` from the effect levels of the tools the flow
-reaches. A flow that can reach a `mutation` is advertised as a write, including
-through a subflow. Every other flow is advertised as read-only. Install the Python binding with its `mcp` extra first. [Install and test](#install--test)
+The server exposes each flow as a tool and derives its input and output schemas
+from the flow's declared types. It sets `readOnlyHint` to `false` if the flow
+can call a `mutation`, even through a subflow. Other flows get `readOnlyHint=true`.
+
+Install the binding with the `mcp` extra, then start the server over stdio.
+[Install and test](#install--test)
 
 ```sh
 python -m flowd.contrib.mcp --host onboarding:OnboardImpl    # over stdio
 ```
 
-or build the server yourself and mount it on any transport the SDK supports:
+To use another transport the SDK supports, build the server in Python:
 
 ```python
 from flowd import Runtime
@@ -321,8 +321,8 @@ Details worth knowing:
 
 ## Install & test
 
-Install the binding from this source checkout in a Python virtual environment.
-The distribution name is `pwngh-flow`. Import it as `flowd`.
+Activate a Python virtual environment and run these commands at the repository
+root. The distribution name is `pwngh-flow`. Import it as `flowd`.
 
 ```sh
 CFLAGS=-fPIC ./build.sh --no-test       # build the native libraries in a fresh checkout
@@ -332,12 +332,14 @@ python -I -m flowd --version
 (cd bindings/python && python -m pytest)
 ```
 
-The Python package installs the session CLI as `flow`. Use `python -I -m flowd` to
-select it explicitly. The native runtime executable is `flowd`. For PR receipts
-from any directory, use the [proof CLI](../../README.md#verify-a-pull-request).
+Python installs the session CLI as `flow`. Use `python -I -m flowd` to run that
+CLI even when another `flow` is on your path. The native runtime executable is
+`flowd`. For pull request receipts, you can run the proof CLI from any directory.
+[Verify a pull request](../../README.md#verify-a-pull-request)
+
 The release workflow builds wheels for Linux x86_64 and macOS arm64.
-See the [release guide](../../doc/guides/releasing.md) for wheel requirements
-and the publishing process.
+The release guide lists build requirements and publishing steps.
+[Release guide](../../doc/guides/releasing.md)
 
 Needs Python 3.10+, a C compiler, and `libflowd.a`. libcrypto + libcurl must be
 linkable (macOS defaults to Homebrew `openssl@3` / `curl`; override with
@@ -364,7 +366,10 @@ finds more than one.
 - **`impl_version`** (set on the class or via `Runtime(..., impl_version=...)`)
   is threaded through registration, but the current `libflowd` build does not
   yet persist it into trace artifacts.
-- **Concurrency.** Serialize runtime API calls across threads, including calls on different handles. Use separate worker processes for concurrent runs. The binding keeps providers and redactors alive for the lifetime of the handle. Use the context manager to close it.
+- **Concurrency.** Issue one runtime call at a time per process, even when
+  threads use different handles. For concurrent runs, use separate worker
+  processes. The binding keeps providers and redactors alive until the handle
+  closes. Use the context manager to close the handle.
 - **Selecting a flow, marshalling I/O.** `run` executes the IR's first flow;
   `run(input, flow="name")` selects another. A bare implicit `it` scalar takes a
   scalar (`run(16)`), a record takes a dict, a multi-parameter flow a dict keyed
