@@ -21,4 +21,23 @@ async function prReceipt({ repo } = {}) {
   });
 }
 
-export const flow = { prReceipt };
+async function verifyPrReceipt({ repo = '.', proof } = {}) {
+  if (typeof repo !== 'string' || !repo.length || typeof proof !== 'string') {
+    throw new TypeError('Pass the PR Markdown as proof and, optionally, a local Git checkout path as repo.');
+  }
+  const args = [cli, 'verify', `--repo=${repo}`, '--pr-body'];
+  const output = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, args, { encoding: 'utf8' }, (error, stdout, stderr) => {
+      if (error) reject(new Error(stderr.trim() || error.message, { cause: error }));
+      else resolve(stdout);
+    });
+    child.stdin.on('error', error => {
+      // An early verifier exit reports its diagnostic through the callback.
+      if (error.code !== 'EPIPE') reject(error);
+    });
+    child.stdin.end(proof, 'utf8');
+  });
+  return JSON.parse(output);
+}
+
+export const flow = { prReceipt, verifyPrReceipt };

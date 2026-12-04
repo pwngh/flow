@@ -56,13 +56,27 @@ def decode(data):
     return json.loads(data, object_pairs_hook=unique_fields)
 
 
-def git(repo, *args, offline=False):
+def trusted_git(repo):
+    binary = shutil.which("git")
+    if not binary:
+        raise FileNotFoundError("Install Git and add it to PATH.")
+    where = Path(repo).resolve()
+    project = next((p for p in (where, *where.parents) if (p / ".git").exists()), where)
+    candidate = Path(binary)
+    resolved = candidate.resolve()
+    if (not candidate.is_absolute() or candidate.is_relative_to(project)
+            or candidate.parent.resolve().is_relative_to(project) or resolved.is_relative_to(project)):
+        raise ValueError("Put a trusted Git installation before the project on PATH.")
+    return str(resolved)
+
+
+def git(repo, *args, offline=False, binary="git"):
     # A parent Git process (e.g. a hook) can export GIT_DIR / GIT_INDEX_FILE.
     # Always address the repository named here and disable checkout hooks.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "FLOW_KEY"}
     if offline:
         env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_OPTIONAL_LOCKS="0")
-    result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
+    result = subprocess.run([binary, "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, env=env)
     if result.returncode:
@@ -71,9 +85,11 @@ def git(repo, *args, offline=False):
     return result.stdout
 
 
-def repo_head(repo):
-    root = Path(os.fsdecode(git(repo, "rev-parse", "--show-toplevel")).rstrip("\n"))
-    return root, git(root, "rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+def repo_head(repo, *, offline=False, binary="git"):
+    top = git(repo, "rev-parse", "--show-toplevel", offline=offline, binary=binary)
+    root = Path(os.fsdecode(top).rstrip("\n"))
+    sha = git(root, "rev-parse", "--verify", "HEAD^{commit}", offline=offline, binary=binary)
+    return root, sha.decode("ascii").strip()
 
 
 def parse_policy(data):
@@ -311,6 +327,18 @@ def markdown_result(summary, data, proof, checks):
     return "\n".join(lines)
 
 
+class StaleReceipt(ValueError):
+    """The key authenticated a receipt for a different commit."""
+
+    def __init__(self, receipt_head):
+        super().__init__("receipt HEAD differs from current Git HEAD")
+        self.receipt_head = receipt_head
+
+
+def valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
 def verify_receipt(data, key, head, policy, *, logs_dir=None):
     """Authenticate a receipt against the expected commit and policy bytes."""
     document = decode(data)
@@ -321,23 +349,21 @@ def verify_receipt(data, key, head, policy, *, logs_dir=None):
             not isinstance(mac, str) or not re.fullmatch("[0-9a-f]{64}", mac) or
             not hmac.compare_digest(mac, seal(key, proof))):
         raise ValueError("invalid receipt schema or HMAC")
-    if proof.get("head") != head:
-        raise ValueError("receipt HEAD differs from current Git HEAD")
-    checks = parse_policy(policy)
+    receipt_head = proof.get("head")
+    if not isinstance(receipt_head, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", receipt_head):
+        raise ValueError("invalid receipt HEAD")
     results = proof.get("checks")
-    if (proof.get("policy_sha256") != digest(policy) or not isinstance(results, list) or
-            len(checks) != len(results)):
-        raise ValueError("receipt differs from committed proof policy")
-    for spec, row in zip(checks, results):
-        if (not isinstance(row, dict) or row.get("name") != spec["name"] or
-                row.get("argv_sha256") != digest(canonical(spec["argv"]))):
-            raise ValueError("recorded checks differ from committed proof policy")
-        for kind in ("stdout", "stderr"):
-            recorded = row.get(kind + "_sha256")
-            if not isinstance(recorded, str) or not re.fullmatch("[0-9a-f]{64}", recorded):
-                raise ValueError("invalid capture digest")
-            if logs_dir is not None and file_digest(logs_dir / (spec["name"] + "." + kind)) != recorded:
-                raise ValueError("captured output differs from receipt")
+    if (not isinstance(proof.get("run_id"), str) or not proof["run_id"] or
+            not valid_digest(proof.get("policy_sha256")) or not isinstance(results, list) or not results):
+        raise ValueError("invalid receipt run, policy digest or check list")
+    names = set()
+    for row in results:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not CHECK_NAME.fullmatch(name) or name.casefold() in names:
+            raise ValueError("invalid or duplicate receipt check name")
+        names.add(name.casefold())
+        if not all(valid_digest(row.get(field)) for field in ("argv_sha256", "stdout_sha256", "stderr_sha256")):
+            raise ValueError("invalid recorded digest")
         if "duration_ms" in row and (type(row["duration_ms"]) is not int or row["duration_ms"] < 0):
             raise ValueError("invalid check duration")
         code = row.get("exit_code")
@@ -347,6 +373,18 @@ def verify_receipt(data, key, head, policy, *, logs_dir=None):
     status = "passed" if passed else "failed"
     if proof.get("status") != status:
         raise ValueError("receipt status disagrees with observed exit codes")
+    if receipt_head != head:
+        raise StaleReceipt(receipt_head)
+    checks = parse_policy(policy)
+    if proof["policy_sha256"] != digest(policy) or len(checks) != len(results):
+        raise ValueError("receipt differs from committed proof policy")
+    for spec, row in zip(checks, results):
+        if row["name"] != spec["name"] or row["argv_sha256"] != digest(canonical(spec["argv"])):
+            raise ValueError("recorded checks differ from committed proof policy")
+        if logs_dir is not None:
+            for kind in ("stdout", "stderr"):
+                if file_digest(logs_dir / (spec["name"] + "." + kind)) != row[kind + "_sha256"]:
+                    raise ValueError("captured output differs from receipt")
     return status
 
 
@@ -357,6 +395,25 @@ def verify(repo, home, receipt, check_logs):
     status = verify_receipt(receipt.read_bytes(), key, head, policy,
                             logs_dir=receipt.parent if check_logs else None)
     return {"status": status, "head": head, "receipt": str(receipt)}, int(status != "passed")
+
+
+def verify_pr_body(repo, home, stream):
+    key = proof_key(home, create=False)
+    binary = trusted_git(repo)
+    root, head = repo_head(repo, offline=True, binary=binary)
+    policy = git(root, "show", f"{head}:{POLICY}", offline=True, binary=binary)
+    # Setup errors must surface even when the supplied body contains no proof.
+    parse_policy(policy)
+    try:
+        body = stream.read().decode("utf-8")
+        if "<!-- flow-proof:" not in body:
+            return {"status": "missing", "head": head}
+        status = verify_receipt(extract_pr_receipt(body), key, head, policy)
+    except StaleReceipt as exc:
+        return {"status": "stale", "head": head, "receiptHead": exc.receipt_head}
+    except (ValueError, RecursionError):
+        status = "invalid"
+    return {"status": status, "head": head}
 
 
 def doctor_key(home, root):
@@ -452,16 +509,15 @@ def doctor(repo, home):
     }
     if sys.version_info < (3, 10):
         checks["python"].update(status="invalid", fix="Install Python 3.10 or newer.")
-    where = repo.resolve()
-    project = next((p for p in (where, *where.parents) if (p / ".git").exists()), where)
-    binary = shutil.which("git")
     def read(*args):
-        return git(root or repo, *args, offline=True)
+        return git(root or repo, *args, offline=True, binary=binary)
 
-    if not binary:
-        checks["git"] = {"status": "missing", "fix": "Install Git and add it to PATH."}
-    elif not Path(binary).is_absolute() or project in Path(binary).resolve().parents or project in Path(binary).parents:
-        checks["git"] = {"status": "unsafe", "fix": "Put a trusted Git installation before the project on PATH."}
+    try:
+        binary = trusted_git(repo)
+    except FileNotFoundError as exc:
+        checks["git"] = {"status": "missing", "fix": str(exc)}
+    except ValueError as exc:
+        checks["git"] = {"status": "unsafe", "fix": str(exc)}
     else:
         checks["git"] = {"status": "ready"}
         try:
@@ -510,7 +566,9 @@ def main():
     run.add_argument("--format", choices=("json", "markdown"), default="json",
                      help="emit JSON or a ready-to-paste PR body block")
     read = commands.add_parser("verify", help="verify a signed receipt for the current commit")
-    read.add_argument("receipt", type=Path)
+    source = read.add_mutually_exclusive_group(required=True)
+    source.add_argument("receipt", type=Path, nargs="?")
+    source.add_argument("--pr-body", action="store_true", help="read Markdown on stdin and report its receipt verdict")
     read.add_argument("--repo", type=Path, default=Path.cwd())
     read.add_argument("--check-logs", action="store_true", help="also hash the adjacent private captures")
     args = parser.parse_args()
@@ -521,6 +579,10 @@ def main():
             result, code = doctor(args.repo, home)
         elif args.command == "prove":
             result, code = prove(args.repo, home, markdown=args.format == "markdown")
+        elif args.pr_body:
+            if args.check_logs:
+                read.error("--check-logs requires a receipt file")
+            result, code = verify_pr_body(args.repo, home, sys.stdin.buffer), 0
         else:
             result, code = verify(args.repo, home, args.receipt, args.check_logs)
     except (OSError, ValueError, RecursionError) as exc:

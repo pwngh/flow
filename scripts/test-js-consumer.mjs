@@ -1,7 +1,7 @@
 // test-npx.sh runs this module from the project that installed the tarball.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { flow } from '@pwngh/flow';
 
@@ -47,25 +47,77 @@ async function checkReceipt(head, exitCode, checkoutPath = repo) {
   const checks = JSON.parse(bytes).proof.checks.map(({ name, exit_code }) => [name, exit_code]);
   assert.deepEqual(checks, [['head', 0], ['test', exitCode]]);
   console.log(`prReceipt ${status}: ${head} (head=0, test=${exitCode})`);
+  return markdown;
 }
 
 git('init', '--quiet', '-b', 'main');
-commit('No proof policy');
+const noPolicyHead = commit('No proof policy');
 await assert.rejects(() => flow.prReceipt({ repo }), /\.flow\/prove\.json/);
 
 mkdirSync(join(repo, '.flow'));
 const checks = [{ name: 'head', argv: ['git', 'rev-parse', 'HEAD'] },
                 { name: 'test', argv: ['sh', 'test.sh'] }];
 writeFileSync(join(repo, '.flow/prove.json'), JSON.stringify({ checks }));
-writeFileSync(join(repo, 'test.sh'), 'exit 0\n');
+// The proof check records each invocation outside its snapshot, so an unnoticed
+// rerun by the verifier is observable even if it returns the expected verdict.
+const callsFile = resolve('check calls');
+process.env.FLOW_FIXTURE_CHECK_CALLS = callsFile;
+const recordCall = 'echo called >> "$FLOW_FIXTURE_CHECK_CALLS"\n';
+writeFileSync(join(repo, 'test.sh'), recordCall + 'exit 0\n');
 const passedHead = commit('Passing checks');
 symlinkSync(join(repo, '.flow'), '-checkout link', 'dir');
 // Git follows the link first, then ascends from .flow to the checkout.
 const linkedPath = '-checkout link/..';
 assert.equal(execFileSync('git', ['-C', linkedPath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), passedHead);
-await checkReceipt(passedHead, 0, linkedPath);
+const passed = await checkReceipt(passedHead, 0, linkedPath);
+const prBody = `## Changes\n\nUpdate the fixtures.\n\n${passed}\n\n## Follow-up\n\nReview coverage.\n`;
+assert.deepEqual(await flow.verifyPrReceipt({ repo: linkedPath, proof: prBody }),
+                 { status: 'passed', head: passedHead });
+const consumerDir = process.cwd();
+try {
+  process.chdir(repo);
+  assert.deepEqual(await flow.verifyPrReceipt({ proof: prBody }), { status: 'passed', head: passedHead });
+  await assert.rejects(() => flow.verifyPrReceipt({}), /proof/i);
+} finally {
+  process.chdir(consumerDir);
+}
 
-writeFileSync(join(repo, 'test.sh'), 'exit 7\n');
+writeFileSync(join(repo, 'test.sh'), recordCall + 'exit 7\n');
 const failedHead = commit('Failing test');
 assert.match(verify(2).stderr, /head/i);
-await checkReceipt(failedHead, 7);
+const failed = await checkReceipt(failedHead, 7);
+assert.deepEqual(await flow.verifyPrReceipt({ repo, proof: failed }), { status: 'failed', head: failedHead });
+assert.deepEqual(await flow.verifyPrReceipt({ repo, proof: prBody }),
+                 { status: 'stale', head: failedHead, receiptHead: passedHead });
+
+const invalid = { status: 'invalid', head: failedHead };
+for (const proof of ['', 'No receipt supplied.']) {
+  assert.deepEqual(await flow.verifyPrReceipt({ repo, proof }), { status: 'missing', head: failedHead });
+}
+for (const proof of ['<!-- flow-proof:v1 !!! -->', `${failed}\n${passed}`]) {
+  assert.deepEqual(await flow.verifyPrReceipt({ repo, proof }), invalid);
+}
+// A rewritten head in an otherwise genuine envelope must fail authentication
+// before the verifier can report a stale receipt for that head.
+const forged = JSON.parse(readFileSync(receipt, 'utf8'));
+forged.proof.head = passedHead;
+const forgedMarker = `<!-- flow-proof:v1 ${Buffer.from(JSON.stringify(forged)).toString('base64')} -->`;
+assert.deepEqual(await flow.verifyPrReceipt({ repo, proof: forgedMarker }), invalid);
+
+await assert.rejects(() => flow.verifyPrReceipt({ repo: join(repo, 'missing checkout'), proof: passed }),
+                     /git|checkout|repository/i);
+const signerHome = process.env.FLOW_HOME;
+const missingHome = resolve('../empty verifier state');
+process.env.FLOW_HOME = missingHome;
+try {
+  await assert.rejects(() => flow.verifyPrReceipt({ repo, proof: failed }), /key/i);
+  process.env.FLOW_KEY = Buffer.alloc(32, 9).toString('base64');
+  assert.deepEqual(await flow.verifyPrReceipt({ repo, proof: failed }), invalid);
+  assert.equal(existsSync(missingHome), false, 'read-only verification must not create signing state');
+} finally {
+  delete process.env.FLOW_KEY; // test-npx.sh starts the consumer without an environment key.
+  process.env.FLOW_HOME = signerHome;
+}
+git('checkout', '--detach', '--quiet', noPolicyHead);
+await assert.rejects(() => flow.verifyPrReceipt({ repo, proof: passed }), /\.flow\/prove\.json/);
+assert.equal(readFileSync(callsFile, 'utf8'), 'called\ncalled\n', 'only the two proof generations run the check');

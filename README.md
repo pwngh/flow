@@ -30,6 +30,23 @@ return previewPullRequest({ body: prBody, proof })
 
 Pass the path to the checkout as `repo`. Flow runs the committed checks and returns the complete Markdown block, including its signed receipt marker. A failed check returns a block showing the failure. A missing policy or another error that prevents proof rejects the promise. Your application owns `previewPullRequest` and decides where to put the block.
 
+To review a PR, check out its head commit and pass its description to the verifier:
+
+```js
+const verdict = await flow.verifyPrReceipt({ proof: pullRequest.body })
+```
+
+`repo` defaults to the current directory for verification. Pass `{ repo: '/path/to/checkout', proof }` when a worker runs elsewhere. Flow reads the committed policy and authenticates the embedded receipt with the signer's key. It does not run checks or create a key. A shell or external process can use `flowd verify --pr-body --repo . < pr-body.md` and read the same JSON verdict.
+
+| `verdict.status` | Meaning |
+|---|---|
+| `passed` or `failed` | The signed results match this head and its policy. |
+| `stale` | The authenticated receipt names another commit, returned as `receiptHead`. |
+| `missing` | The description contains no Flow marker. |
+| `invalid` | The marker is malformed, duplicated, fails authentication, or contains inconsistent evidence. |
+
+`head` is the commit Flow checked against. Missing keys or unreadable checkout configuration reject the promise. In a merge gate, allow only `passed`.
+
 ## Use Flow from the terminal
 
 From a project configured with Flow, check the environment and produce a PR receipt:
