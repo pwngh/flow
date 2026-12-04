@@ -328,16 +328,59 @@ def test_pr_body_invalid_never_reports_an_unauthenticated_head(project):
     assert json.loads(wrong_key.stdout) == {"status": "invalid", "head": head}
 
 
+def test_remote_verification_reads_selected_body_and_revalidates(project, monkeypatch):
+    from io import BytesIO
+    import runpy
+
+    repo, env, invoke = project
+    key = base64.b64encode(bytes(range(32))).decode()
+    env["FLOW_KEY"] = key
+    monkeypatch.setenv("FLOW_KEY", key)
+    commit_check(repo, ("test", ["echo", "ok"]))
+    run = invoke("prove", "--format", "markdown")
+    assert run.returncode == 0, run.stderr
+    verify = runpy.run_path(str(RUNNER))["verify_pr_body"]
+    url = "https://github.com/example/project/pull/42"
+    head = git(repo, "rev-parse", "HEAD")
+    policy = (repo / ".flow/prove.json").read_bytes()
+    reads = []
+
+    def load(source, *, use_pr_body):
+        assert source == url
+        reads.append(use_pr_body)
+        return head, lambda: policy, run.stdout, lambda: reads.append("revalidated")
+
+    monkeypatch.setitem(verify.__globals__, "read_github_source", load)
+    home = Path(env["FLOW_HOME"])
+    assert verify(url, home) == {"status": "passed", "head": head}
+    assert verify(url, home, BytesIO()) == {"status": "missing", "head": head}
+    assert reads == [True, "revalidated", False, "revalidated"]
+
+    def moved():
+        raise ValueError("pull request head changed")
+
+    monkeypatch.setitem(verify.__globals__, "read_github_source",
+                        lambda *args, **kwargs: (head, lambda: policy, run.stdout, moved))
+    with pytest.raises(ValueError, match="pull request head changed"):
+        verify(url, home)
+    with pytest.raises(ValueError, match="local checkout"):
+        verify(str(repo), home)
+
+
 def test_pr_body_distinguishes_unusable_local_configuration(project):
     repo, env, invoke = project
-    commit_check(repo, ("test", ["echo", "ok"]))
-    missing_key = invoke("verify", "--pr-body", stdin="no receipt")
+    git(repo, "-c", "user.name=Flow", "-c", "user.email=test@example.org",
+        "commit", "--allow-empty", "-qm", "unconfigured project")
+    missing = invoke("verify", "--pr-body", stdin="no receipt")
+    assert json.loads(missing.stdout) == {"status": "missing", "head": git(repo, "rev-parse", "HEAD")}
+    marker = "<!-- flow-proof:v1 broken -->"
+    missing_key = invoke("verify", "--pr-body", stdin=marker)
     assert missing_key.returncode == 2 and not missing_key.stdout
     assert "no Flow verification key" in missing_key.stderr
     assert not Path(env["FLOW_HOME"]).exists()
     env["FLOW_KEY"] = base64.b64encode(bytes(range(32))).decode()
     commit_check(repo)  # committed policy is present but unusable
-    invalid_policy = invoke("verify", "--pr-body", stdin="no receipt")
+    invalid_policy = invoke("verify", "--pr-body", stdin=marker)
     assert invalid_policy.returncode == 2 and not invalid_policy.stdout
     assert "nonempty checks" in invalid_policy.stderr
 

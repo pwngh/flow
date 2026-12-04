@@ -7,10 +7,10 @@ const prefix = process.env.FLOWD_PREFIX;
 const candidates = [join(root, 'flowd/flowd')];
 if (prefix && isAbsolute(prefix)) candidates.unshift(join(prefix, 'bin/flowd'));
 const args = process.argv.slice(2);
-// Verify Markdown with the package's matching helper even with an older SDK installed.
-const prBody = args[0] === 'verify' && args.includes('--pr-body');
+// All receipt formats are checked by the verifier shipped with this package.
+const verify = args[0] === 'verify';
 // Older native releases and the per-user Python proof shim can both be named flowd.
-const native = !prBody && candidates.find(file => {
+const native = !verify && candidates.find(file => {
   const help = spawnSync(file, ['--help'], { encoding: 'utf8', timeout: 2000 });
   return help.status === 0 && /^  doctor +/m.test(help.stdout) && /^  rerun +/m.test(help.stdout);
 });

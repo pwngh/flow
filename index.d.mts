@@ -5,6 +5,6 @@ export type PrReceiptVerdict =
 export declare const flow: {
   /** Returns the sealed Markdown block for passing or failing checks; rejects if proof could not be produced. */
   prReceipt(options: { repo: string }): Promise<string>;
-  /** Verifies a PR body or a receipt block against a checkout (default: current directory). */
-  verifyPrReceipt(options: { repo?: string; proof: string }): Promise<PrReceiptVerdict>;
+  /** A GitHub PR URL supplies its own body. For a local checkout (default: cwd), pass the Markdown as proof. */
+  verifyPrReceipt(options: { repo: string; proof?: string } | { repo?: string; proof: string }): Promise<PrReceiptVerdict>;
 };

@@ -87,6 +87,7 @@ and check results.
 .nf
 flowd verify RECEIPT [--repo DIR] [--check-logs]
 flowd verify --pr-body [--repo DIR] < pr-body.md
+flowd verify --repo https://github.com/OWNER/REPO/pull/NUMBER
 .fi
 .RE
 .PP
@@ -96,6 +97,11 @@ and 2 for errors.
 With --pr-body, read Markdown from stdin and return a JSON verdict.
 Exit 0 means a verdict was returned: examine status for passed, failed, stale,
 missing or invalid. Configuration and execution errors exit 2.
+.PP
+A GitHub PR URL reads the live body and the policy at its head
+without a checkout.
+Use --pr-body to supply Markdown on stdin instead. For private PRs set
+GH_TOKEN or GITHUB_TOKEN with read access to pull requests and contents.
 .SS run
 Execute a flow from a compiled IR and write a trace.
 .PP
