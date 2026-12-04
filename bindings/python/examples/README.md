@@ -8,18 +8,23 @@ decision exercising all three non-pure effect levels —
   with no host code (it derives the structured-output schema from the IR and
   reports token usage into the trace), guarded by `secret_redactor` and backed
   by a deterministic offline fallback,
-- `notify_applicant` **mutation** — the side effect (sends an email).
+- `notify_applicant` **mutation** — the example prints the notification it would send.
 
 It also shows `impl_version`, the context-manager lifecycle, and 3-way run
 handling (value / `Suspension` / raised `FlowdError`).
 
 ## Run
 
+From the repository root, follow the [Python source install](../README.md#install--test).
+Then run the example in the same virtual environment.
+
+```sh
+cd bindings/python/examples
+python onboarding.py
 ```
-pip install "flowd[anthropic]"   # the extra adds the Claude path
-python onboarding.py             # offline: underwriting via heuristic
-ANTHROPIC_API_KEY=sk-ant-... python onboarding.py   # model step -> Claude
-```
+
+With `ANTHROPIC_API_KEY` unset, the example uses its local underwriting rule.
+Set the variable in your environment to run the model step with Claude.
 
 ## Files
 

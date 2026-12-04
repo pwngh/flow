@@ -85,6 +85,8 @@ the record that call wrote: `<trace_dir>/<flow>/<execution_id>`.
 
 ## Serve the `model()` tools with Claude — no adapter code
 
+The source install below includes the Anthropic SDK through the `replay` extra. For the provider alone, use the `anthropic` extra. [Install and test](#install--test)
+
 The `assess_risk` heuristic above is a fallback. Register the bundled provider
 and the same flow runs that step against Claude — which derives its
 structured-output schema *from the IR's declared `RiskDecision` type*, so it
@@ -92,7 +94,7 @@ can't hand back a malformed value, and reports tokens/cost into the trace:
 
 ```python
 from flowd import secret_redactor
-from flowd.contrib.anthropic import anthropic_provider   # pip install "flowd[anthropic]"
+from flowd.contrib.anthropic import anthropic_provider
 
 rt.set_redactor(secret_redactor())                       # keep key-shaped bytes out of traces
 rt.register_provider(anthropic_provider("onboarding.ir.json"))
@@ -200,10 +202,9 @@ Every flow becomes one tool, and nothing about the tool is written by hand: the
 input schema comes from the flow's declared input type, the output schema from
 its output type, and `readOnlyHint` from the effect levels of the tools the flow
 reaches. A flow that can reach a `mutation` is advertised as a write, including
-through a subflow. Every other flow is advertised as read-only.
+through a subflow. Every other flow is advertised as read-only. Install the Python binding with its `mcp` extra first. [Install and test](#install--test)
 
 ```sh
-pip install "flowd[mcp]"
 python -m flowd.contrib.mcp --host onboarding:OnboardImpl    # over stdio
 ```
 
@@ -320,31 +321,23 @@ Details worth knowing:
 
 ## Install & test
 
-From v0.1.0 on, releases are on PyPI as `pwngh-flow`. The import name is
-`flowd`. The `flowd` project on PyPI is a different, unrelated package.
+Install the binding from this source checkout in a Python virtual environment.
+The distribution name is `pwngh-flow`. Import it as `flowd`.
 
 ```sh
-pip install pwngh-flow
-python -c "import flowd"
-flow --version
+CFLAGS=-fPIC ./build.sh --no-test       # build the native libraries in a fresh checkout
+python -m pip install -e 'bindings/python[test,mcp,gateway,replay]'
+python -I -c "import flowd"
+python -I -m flowd --version
+(cd bindings/python && python -m pytest)
 ```
 
-The package installs the `flow` command. The C runtime's command is `flowd`.
-
-The wheels cover Linux x86_64 (manylinux) and macOS arm64, for CPython 3.12
-and newer. The Linux wheel carries the OpenSSL library it needs. The macOS
-wheel loads Homebrew's OpenSSL and curl, so run `brew install openssl@3 curl`
-first. Elsewhere pip builds
-the source distribution, which needs a C compiler and the libcurl and OpenSSL
-development files.
-
-From a checkout:
-
-```sh
-./build.sh                            # at repo root — builds flowd/libflowd.a first
-cd bindings/python && ./install.sh    # editable install (pip install -e .)
-pip install -e ".[test]" && pytest    # the suite runs against compiled fixture IRs
-```
+The Python package installs the session CLI as `flow`. Use `python -I -m flowd` to
+select it explicitly. The native runtime executable is `flowd`. For PR receipts
+from any directory, use the [proof CLI](../../README.md#verify-a-pull-request).
+The release workflow builds wheels for Linux x86_64 and macOS arm64.
+See the [release guide](../../doc/guides/releasing.md) for wheel requirements
+and the publishing process.
 
 Needs Python 3.10+, a C compiler, and `libflowd.a`. libcrypto + libcurl must be
 linkable (macOS defaults to Homebrew `openssl@3` / `curl`; override with
@@ -371,10 +364,7 @@ finds more than one.
 - **`impl_version`** (set on the class or via `Runtime(..., impl_version=...)`)
   is threaded through registration, but the current `libflowd` build does not
   yet persist it into trace artifacts.
-- **One `Runtime` per thread.** `libflowd` is non-reentrant per handle: `run` /
-  `run_named` / `resume` must not overlap, and providers/redactors must outlive
-  the handle (the binding keeps them alive). Prefer the context manager — GC
-  alone is non-deterministic.
+- **Concurrency.** Serialize runtime API calls across threads, including calls on different handles. Use separate worker processes for concurrent runs. The binding keeps providers and redactors alive for the lifetime of the handle. Use the context manager to close it.
 - **Selecting a flow, marshalling I/O.** `run` executes the IR's first flow;
   `run(input, flow="name")` selects another. A bare implicit `it` scalar takes a
   scalar (`run(16)`), a record takes a dict, a multi-parameter flow a dict keyed

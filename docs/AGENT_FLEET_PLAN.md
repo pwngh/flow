@@ -21,6 +21,8 @@ Choose one repository and one external check whose results the team has to reque
 
 Use two weeks or 30 eligible PR heads as the pilot window. Pick the window that captures enough pushes and retries, and report how many heads it covered. Continue if at least 90% of eligible heads receive a trusted result without a manual handoff, the merge tool accepts zero stale or unauthorized results, and manual requests per PR fall below baseline. Report simulated concurrency tests separately from results on the team's PRs.
 
+The [product paths plan](PRODUCT_PATHS_PLAN.md) lists prerequisite CLI and skill changes and proposals for teams using the language or session tools.
+
 ## Proposed PRs
 
 Each proposal uses the same JavaScript call in CI jobs, webhooks and external workers.
